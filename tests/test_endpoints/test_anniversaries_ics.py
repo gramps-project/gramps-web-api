@@ -674,7 +674,7 @@ class TestAnniversariesIcs(unittest.TestCase):
         person_query = {
             **common,
             "person_rules": json.dumps(
-                {"rules": [{"name": "HasIdOf", "values": ["I0044"]}]}
+                {"rules": [{"name": "HasIdOf", "values": ["I00044"]}]}
             ),
         }
         selected = self.client.get(f"{ICS_URL}?{urlencode(person_query)}")
@@ -714,11 +714,11 @@ class TestAnniversariesIcs(unittest.TestCase):
         """Anchor scope query works for both owner and guest roles."""
         # Use a known person ID from example_gramps.
         _, owner_token = self._create_token(role=ROLE_OWNER)
-        rv = self.client.get(f"{ICS_URL}?token={owner_token}&anchor_gramps_id=I0044")
+        rv = self.client.get(f"{ICS_URL}?token={owner_token}&anchor_gramps_id=I00044")
         self.assertEqual(rv.status_code, 200)
 
         _, guest_token = self._create_token(role=ROLE_GUEST)
-        rv = self.client.get(f"{ICS_URL}?token={guest_token}&anchor_gramps_id=I0044")
+        rv = self.client.get(f"{ICS_URL}?token={guest_token}&anchor_gramps_id=I00044")
         self.assertEqual(rv.status_code, 200)
 
     def test_public_feed_invalid_anchor(self):

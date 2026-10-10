@@ -652,7 +652,7 @@ class TestPeopleQuery(unittest.TestCase):
             header,
             {
                 "select": ["handle"],
-                "where_expr": "gramps_id == 'I0000'",
+                "where_expr": "gramps_id == 'I00000'",
                 "limit": 50,
                 "count": True,
             },

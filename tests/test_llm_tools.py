@@ -157,23 +157,27 @@ class TestFilterPeopleTool(FilterToolTestCase):
         result = self._call(
             filter_people, query="Date('1855') <= birth.date.sortval < Date('1856')"
         )
-        self.assertCountEqual(_result_ids(result), ["I1790", "I0044", "I0253", "I0364"])
+        self.assertCountEqual(
+            _result_ids(result), ["I01790", "I00044", "I00253", "I00364"]
+        )
 
     def test_query_without_private(self):
         self.ctx.deps.include_private = False
         result = self._call(
             filter_people, query="Date('1855') <= birth.date.sortval < Date('1856')"
         )
-        self.assertIn("I0044", _result_ids(result))
+        self.assertIn("I00044", _result_ids(result))
 
     def test_birth_place(self):
         result = self._call(filter_people, birth_place="Gainesville")
-        self.assertCountEqual(_result_ids(result), ["I1078", "I0001", "I0002", "I0003"])
+        self.assertCountEqual(
+            _result_ids(result), ["I01078", "I00001", "I00002", "I00003"]
+        )
 
     def test_birth_place_matches_enclosing_place(self):
-        # Gainesville, Llano, TX, but not I1078 born in another Gainesville
+        # Gainesville, Llano, TX, but not I01078 born in another Gainesville
         result = self._call(filter_people, birth_place="Llano")
-        self.assertCountEqual(_result_ids(result), ["I0001", "I0002", "I0003"])
+        self.assertCountEqual(_result_ids(result), ["I00001", "I00002", "I00003"])
 
     def test_death_place(self):
         result = self._call(filter_people, death_place="Llano")
@@ -198,7 +202,7 @@ class TestFilterPeopleTool(FilterToolTestCase):
     def test_located_in_without_private(self):
         self.ctx.deps.include_private = False
         result = self._call(filter_people, query="located_in(birth.place, 'Llano')")
-        self.assertCountEqual(_result_ids(result), ["I0001", "I0002", "I0003"])
+        self.assertCountEqual(_result_ids(result), ["I00001", "I00002", "I00003"])
 
     def test_located_in_event_collection(self):
         result = self._call(
@@ -206,7 +210,7 @@ class TestFilterPeopleTool(FilterToolTestCase):
             query="any(events, type.value == EventType.BIRTH"
             " and located_in(place, 'Llano'))",
         )
-        self.assertCountEqual(_result_ids(result), ["I0001", "I0002", "I0003"])
+        self.assertCountEqual(_result_ids(result), ["I00001", "I00002", "I00003"])
 
     def test_located_in_unknown_place(self):
         result = self._call(filter_people, query="located_in(birth.place, 'Atlantis')")
@@ -253,17 +257,19 @@ class TestFilterPeopleTool(FilterToolTestCase):
         result = self._call(
             filter_people, birth_place="Gainesville", query="gender == Person.MALE"
         )
-        self.assertCountEqual(_result_ids(result), ["I1078", "I0002", "I0003"])
+        self.assertCountEqual(_result_ids(result), ["I01078", "I00002", "I00003"])
 
     def test_ancestors_with_query_and_relation(self):
         result = self._call(
             filter_people,
-            ancestor_of="I0044",
+            ancestor_of="I00044",
             ancestor_generations=2,
             query="gender == Person.MALE",
-            show_relation_with="I0044",
+            show_relation_with="I00044",
         )
-        self.assertCountEqual(_result_ids(result), ["I0106", "I0104", "I0044", "I0972"])
+        self.assertCountEqual(
+            _result_ids(result), ["I00106", "I00104", "I00044", "I00972"]
+        )
         # the example tree records a custom relationship to the father
         self.assertIn("[stepfather] ", result)
 
@@ -297,15 +303,15 @@ class TestFilterPeopleTool(FilterToolTestCase):
             probably_alive_on_date="1880-01-01",
             query="'Garner' in surname",
         )
-        self.assertIn("I0044", _result_ids(result))
+        self.assertIn("I00044", _result_ids(result))
 
     def test_common_ancestor(self):
-        result = self._call(filter_people, has_common_ancestor_with="I0552")
+        result = self._call(filter_people, has_common_ancestor_with="I00552")
         self.assertTrue(_result_ids(result))
 
     def test_degrees_of_separation(self):
         result = self._call(
-            filter_people, degrees_of_separation_from="I0552", degrees_of_separation=2
+            filter_people, degrees_of_separation_from="I00552", degrees_of_separation=2
         )
         # the FilterRules addon may not be installed
         if "not available" in result:
@@ -316,7 +322,7 @@ class TestFilterPeopleTool(FilterToolTestCase):
     def test_relationship_display_invalid_anchor(self):
         result = self._call(
             filter_people,
-            ancestor_of="I0044",
+            ancestor_of="I00044",
             ancestor_generations=2,
             show_relation_with="INVALID",
         )
@@ -333,23 +339,27 @@ class TestFilterEventsTool(FilterToolTestCase):
             " and Date('1890') <= date.sortval < Date('1896')",
         )
         self.assertEqual(len(_result_ids(result)), 11)
-        self.assertIn("E0204", _result_ids(result))
+        self.assertIn("E00204", _result_ids(result))
 
     def test_place(self):
         result = self._call(
             filter_events, query="type.value == EventType.BIRTH", place="Gainesville"
         )
-        self.assertCountEqual(_result_ids(result), ["E0000", "E0138", "E1125", "E1378"])
+        self.assertCountEqual(
+            _result_ids(result), ["E00000", "E00138", "E01125", "E01378"]
+        )
 
     def test_participant(self):
-        result = self._call(filter_events, participant_id="I0044")
-        self.assertIn("E1656", _result_ids(result))
+        result = self._call(filter_events, participant_id="I00044")
+        self.assertIn("E01656", _result_ids(result))
 
     def test_participant_with_query(self):
         result = self._call(
-            filter_events, query="type.value == EventType.BIRTH", participant_id="I0044"
+            filter_events,
+            query="type.value == EventType.BIRTH",
+            participant_id="I00044",
         )
-        self.assertEqual(_result_ids(result), ["E1656"])
+        self.assertEqual(_result_ids(result), ["E01656"])
 
     def test_unknown_participant(self):
         result = self._call(filter_events, participant_id="INVALID")
@@ -372,7 +382,9 @@ class TestFilterFamiliesTool(FilterToolTestCase):
         result = self._call(
             filter_families, query="'Garner' in father.surname and len(children) >= 5"
         )
-        self.assertCountEqual(_result_ids(result), ["F0018", "F0031", "F0017", "F0002"])
+        self.assertCountEqual(
+            _result_ids(result), ["F00018", "F00031", "F00017", "F00002"]
+        )
 
     def test_located_in_through_partner(self):
         result = self._call(
@@ -381,11 +393,11 @@ class TestFilterFamiliesTool(FilterToolTestCase):
             max_results=100,
         )
         self.assertEqual(len(_result_ids(result)), 27)
-        self.assertIn("F0031", _result_ids(result))
+        self.assertIn("F00031", _result_ids(result))
 
     def test_marriage_place(self):
         result = self._call(filter_families, marriage_place="Gainesville")
-        self.assertCountEqual(_result_ids(result), ["F0065", "F0414", "F0354"])
+        self.assertCountEqual(_result_ids(result), ["F00065", "F00414", "F00354"])
 
     def test_no_criteria(self):
         result = self._call(filter_families)
@@ -461,7 +473,7 @@ class TestSearchFulltext(unittest.TestCase):
     def test_hits_have_type_and_link(self):
         result = self._search(query="Lewis Anderson Garner", object_type="Person")
         self.assertTrue(result.startswith("## Person: "), result[:100])
-        self.assertIn("(/person/I0044)", result)
+        self.assertIn("(/person/I00044)", result)
 
     def test_hits_include_dates(self):
         result = self._search(query="Lewis Anderson Garner", object_type="Person")
@@ -495,9 +507,9 @@ class TestSearchFulltext(unittest.TestCase):
         self.assertIn("No results found", result)
 
     def test_attribute_only_match_shows_attribute(self):
-        # "fingers" only occurs in an attribute of I0044
+        # "fingers" only occurs in an attribute of I00044
         result = self._search(query="fingers toes", object_type="Person")
-        self.assertIn("(/person/I0044)", result)
+        self.assertIn("(/person/I00044)", result)
         self.assertIn("10 fingers, 10 toes.", result)
 
     def test_private_attribute(self):
@@ -505,7 +517,7 @@ class TestSearchFulltext(unittest.TestCase):
         self.assertIn("123-456-7890", result)
         self.ctx.deps.include_private = False
         result = self._search(query="Big Louie", object_type="Person")
-        self.assertIn("(/person/I0044)", result)
+        self.assertIn("(/person/I00044)", result)
         self.assertNotIn("123-456-7890", result)
 
 
@@ -550,7 +562,7 @@ class TestGetNote(unittest.TestCase):
             return get_note(self.ctx, gramps_id)
 
     def test_full_text_and_backlinks(self):
-        result = self._get_note("N0003")
+        result = self._get_note("N00003")
         self.assertIn("Mission Statement Generator", result)
         self.assertIn("Referenced by: [Lewis Anderson Garner", result)
 
@@ -569,27 +581,27 @@ class TestCleanAnswer(unittest.TestCase):
             )
 
     def test_keeps_links_to_existing_objects(self):
-        answer = "[Lewis Anderson Garner](/person/I0044) wrote [a note](/note/N0003)."
+        answer = "[Lewis Anderson Garner](/person/I00044) wrote [a note](/note/N00003)."
         self.assertEqual(self._clean(answer), answer)
 
     def test_replaces_links_to_missing_objects_by_text(self):
         answer = (
-            "[Lewis Anderson Garner](/person/I0044) had a son"
+            "[Lewis Anderson Garner](/person/I00044) had a son"
             " [John Garner](/person/I99999) in [Family](/family/F99999)."
         )
         self.assertEqual(
             self._clean(answer),
-            "[Lewis Anderson Garner](/person/I0044) had a son John Garner in Family.",
+            "[Lewis Anderson Garner](/person/I00044) had a son John Garner in Family.",
         )
 
     def test_makes_placeholder_links_relative(self):
         answer = (
-            "[Lewis Anderson Garner](https://www.example.com/person/I0044) and"
+            "[Lewis Anderson Garner](https://www.example.com/person/I00044) and"
             " [John Garner](http://example.org/person/I99999)"
         )
         self.assertEqual(
             self._clean(answer),
-            "[Lewis Anderson Garner](/person/I0044) and John Garner",
+            "[Lewis Anderson Garner](/person/I00044) and John Garner",
         )
 
     def test_keeps_other_links(self):
@@ -617,20 +629,20 @@ class TestGetPerson(unittest.TestCase):
             return get_person(self.ctx, gramps_id)
 
     def test_known_person_returns_content(self):
-        result = self._get_person("I0044")
+        result = self._get_person("I00044")
         self.assertNotIn("Error", result)
         self.assertNotIn("No person found", result)
         self.assertGreater(len(result), 50)
 
     def test_result_contains_person_link(self):
-        result = self._get_person("I0044")
+        result = self._get_person("I00044")
         self.assertNotIn("No person found", result)
         self.assertIn("/person/", result)
 
     def test_result_contains_gramps_id(self):
-        result = self._get_person("I0044")
+        result = self._get_person("I00044")
         self.assertNotIn("No person found", result)
-        self.assertIn("I0044", result)
+        self.assertIn("I00044", result)
 
     def test_unknown_id_returns_not_found(self):
         result = self._get_person("INVALID_XYZ_999")

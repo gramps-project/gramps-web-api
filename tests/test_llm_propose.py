@@ -130,7 +130,7 @@ def test_add_person_with_birth(ctx, tree):
             given_name="Anna",
             surname="Garner",
             gender="female",
-            birth={"date": "about 1880", "place": "P1435"},
+            birth={"date": "about 1880", "place": "P01435"},
         ),
     )
     assert result.startswith("Proposed (not applied yet): add person"), result
@@ -153,12 +153,12 @@ def test_update_existing_birth(ctx):
     """Changing a birth changes the existing birth event."""
     result = propose_change(
         ctx,
-        gramps_id="I0044",
+        gramps_id="I00044",
         data=_data(object_type="person", birth={"date": "21 June 1856"}),
     )
-    assert result == "Proposed (not applied yet): change person I0044.", result
+    assert result == "Proposed (not applied yet): change person I00044.", result
     (event,) = _items(ctx.deps.proposal, "Event", "update")
-    assert event["new"]["gramps_id"] == "E1656"
+    assert event["new"]["gramps_id"] == "E01656"
     assert event["new"]["date"]["dateval"][:3] == [21, 6, 1856]
     # the place is kept
     assert event["new"]["place"] == event["old"]["place"]
@@ -168,7 +168,9 @@ def test_update_existing_birth(ctx):
 def test_update_adds_missing_birth(ctx):
     """A person without birth event gets one."""
     result = propose_change(
-        ctx, gramps_id="I0552", data=_data(object_type="person", birth={"date": "1850"})
+        ctx,
+        gramps_id="I00552",
+        data=_data(object_type="person", birth={"date": "1850"}),
     )
     assert result.startswith("Proposed"), result
     (event,) = _items(ctx.deps.proposal, "Event", "add")
@@ -190,7 +192,7 @@ def test_sourced_fact(ctx):
     )
     result = propose_change(
         ctx,
-        gramps_id="I0044",
+        gramps_id="I00044",
         data=_data(
             object_type="person",
             events=[{"event_type": "Occupation", "description": "Farmer"}],
@@ -221,7 +223,7 @@ def test_add_family(ctx):
         ctx,
         _data(
             object_type="family",
-            father="I0044",
+            father="I00044",
             children=[child_id],
             relationship="Married",
             marriage={"date": "1880"},
@@ -235,7 +237,7 @@ def test_add_family(ctx):
         for item in proposal.transaction
         if item["_class"] == "Person"
     }
-    assert family["handle"] in people["I0044"]["family_list"]
+    assert family["handle"] in people["I00044"]["family_list"]
     # the child was added and then updated with its parent family
     assert family["handle"] in people[child_id]["parent_family_list"]
     (marriage,) = _items(proposal, "Event", "add")
@@ -244,8 +246,8 @@ def test_add_family(ctx):
 
 def test_delete_event(ctx):
     """Deleting an event removes it from the people who reference it."""
-    result = propose_delete(ctx, "event", "E1657")
-    assert result == "Proposed (not applied yet): delete event E1657.", result
+    result = propose_delete(ctx, "event", "E01657")
+    assert result == "Proposed (not applied yet): delete event E01657.", result
     proposal = ctx.deps.proposal
     (event,) = _items(proposal, "Event", "delete")
     (person,) = _items(proposal, "Person", "update")
@@ -258,7 +260,7 @@ def test_name_fields(ctx):
     """Call name, nickname, title and suffix are set on the primary name."""
     result = propose_change(
         ctx,
-        gramps_id="I0044",
+        gramps_id="I00044",
         data=_data(
             object_type="person",
             call_name="Lewis",
@@ -286,7 +288,7 @@ def test_add_place(ctx, tree):
             object_type="place",
             name="Black Eagle",
             place_type="Village",
-            enclosed_by="P0066",  # MT, USA
+            enclosed_by="P00066",  # MT, USA
             latitude="47.52",
             longitude="-111.27",
         ),
@@ -305,7 +307,7 @@ def test_add_place(ctx, tree):
     assert place["new"]["title"] == ""
     assert place["new"]["lat"] == "47.52000000"
     assert place["new"]["long"] == "-111.27000000"
-    mt_handle = _read(tree, lambda db: db.get_place_from_gramps_id("P0066").handle)
+    mt_handle = _read(tree, lambda db: db.get_place_from_gramps_id("P00066").handle)
     assert [ref["ref"] for ref in place["new"]["placeref_list"]] == [mt_handle]
     (event,) = _items(proposal, "Event", "add")
     assert event["new"]["place"] == place["handle"]
@@ -313,17 +315,17 @@ def test_add_place(ctx, tree):
 
 def test_duplicate_place(ctx):
     """A place that exists already is not added again."""
-    # Great Falls (P1435) is a city in MT (P0066)
+    # Great Falls (P01435) is a city in MT (P00066)
     result = propose_change(
         ctx,
         _data(
             object_type="place",
             name="great falls",
             place_type="City",
-            enclosed_by="P0066",
+            enclosed_by="P00066",
         ),
     )
-    assert result.startswith("Nothing was proposed: The place P1435"), result
+    assert result.startswith("Nothing was proposed: The place P01435"), result
     # a city of the same name elsewhere is another place
     result = propose_change(
         ctx,
@@ -331,7 +333,7 @@ def test_duplicate_place(ctx):
             object_type="place",
             name="Great Falls",
             place_type="City",
-            enclosed_by="P0957",  # USA
+            enclosed_by="P00957",  # USA
         ),
     )
     assert result.startswith("Proposed"), result
@@ -373,8 +375,8 @@ def test_enclose_existing_place(ctx):
     """Enclosing places are added once, not replaced."""
     result = propose_change(
         ctx,
-        gramps_id="P1435",  # Great Falls, in MT
-        data=_data(object_type="place", enclosed_by="P0957"),  # USA
+        gramps_id="P01435",  # Great Falls, in MT
+        data=_data(object_type="place", enclosed_by="P00957"),  # USA
     )
     assert result.startswith("Proposed"), result
     (place,) = _items(ctx.deps.proposal, "Place", "update")
@@ -382,16 +384,16 @@ def test_enclose_existing_place(ctx):
     assert place["new"]["placeref_list"][0] == place["old"]["placeref_list"][0]
     result = propose_change(
         ctx,
-        gramps_id="P1435",
-        data=_data(object_type="place", enclosed_by="P0066"),
+        gramps_id="P01435",
+        data=_data(object_type="place", enclosed_by="P00066"),
     )
     assert result == "Nothing was proposed: this would not change anything."
 
 
 def test_delete_place(ctx):
     """Deleting a place removes it from the events that reference it."""
-    result = propose_delete(ctx, "place", "P1435")
-    assert result == "Proposed (not applied yet): delete place P1435.", result
+    result = propose_delete(ctx, "place", "P01435")
+    assert result == "Proposed (not applied yet): delete place P01435.", result
     proposal = ctx.deps.proposal
     (place,) = _items(proposal, "Place", "delete")
     events = _items(proposal, "Event", "update")
@@ -422,7 +424,7 @@ def test_delete_place(ctx):
         ),
         (
             lambda ctx: propose_change(
-                ctx, _data(object_type="place", name="X", enclosed_by="P9999")
+                ctx, _data(object_type="place", name="X", enclosed_by="P09999")
             ),
             "No place",
         ),
@@ -430,16 +432,16 @@ def test_delete_place(ctx):
             # MT cannot lie in Great Falls, which lies in MT
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="P0066",
-                data=_data(object_type="place", enclosed_by="P1435"),
+                gramps_id="P00066",
+                data=_data(object_type="place", enclosed_by="P01435"),
             ),
             "cannot enclose it",
         ),
         (
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="P1435",
-                data=_data(object_type="place", enclosed_by="P1435"),
+                gramps_id="P01435",
+                data=_data(object_type="place", enclosed_by="P01435"),
             ),
             "cannot enclose it",
         ),
@@ -458,14 +460,16 @@ def test_place_errors(ctx, call, message):
     [
         (
             lambda ctx: propose_change(
-                ctx, gramps_id="I9999", data=_data(object_type="person", given_name="X")
+                ctx,
+                gramps_id="I09999",
+                data=_data(object_type="person", given_name="X"),
             ),
             "No person",
         ),
         (
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="I0044",
+                gramps_id="I00044",
                 data=_data(object_type="person", birth={"date": "soon"}),
             ),
             "Cannot parse the date",
@@ -473,7 +477,7 @@ def test_place_errors(ctx, call, message):
         (
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="I0044",
+                gramps_id="I00044",
                 data=_data(object_type="person", events=[{"event_type": "Party"}]),
             ),
             "Unknown type",
@@ -497,18 +501,18 @@ def test_place_errors(ctx, call, message):
             lambda ctx: propose_change(ctx, _data(object_type="event")),
             "through the person or family",
         ),
-        (lambda ctx: propose_delete(ctx, "note", "N9999"), "No note"),
+        (lambda ctx: propose_delete(ctx, "note", "N09999"), "No note"),
         (
             lambda ctx: propose_change(
-                ctx, gramps_id="F0017", data=_data(object_type="family", children=None)
+                ctx, gramps_id="F00017", data=_data(object_type="family", children=None)
             ),
             "no field to change",
         ),
         (
-            # the birth of I0044 (E1656), sent again as another event
+            # the birth of I00044 (E01656), sent again as another event
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="I0044",
+                gramps_id="I00044",
                 data=_data(object_type="person", events=[{"event_type": "Birth"}]),
             ),
             "Use the birth field",
@@ -516,7 +520,7 @@ def test_place_errors(ctx, call, message):
         (
             lambda ctx: propose_change(
                 ctx,
-                gramps_id="F0017",
+                gramps_id="F00017",
                 data=_data(
                     object_type="family",
                     events=[{"event_type": "Marriage"}],
@@ -540,13 +544,13 @@ def test_errors(ctx, call, message):
 def test_approve(ctx, tree):
     """The proposal can be applied, but not after the objects changed."""
     propose_change(
-        ctx, gramps_id="I0044", data=_data(object_type="person", given_name="Lew")
+        ctx, gramps_id="I00044", data=_data(object_type="person", given_name="Lew")
     )
     transaction = ctx.deps.proposal.transaction
     apply_transactions(tree=tree, user_id=USER_ID, payload=transaction, force=False)
     name = _read(
         tree,
-        lambda db: db.get_person_from_gramps_id("I0044")
+        lambda db: db.get_person_from_gramps_id("I00044")
         .get_primary_name()
         .get_first_name(),
     )
@@ -584,7 +588,7 @@ def test_tools_only_when_allowed(monkeypatch):
 
 
 CHANGE_GENDER = {
-    "gramps_id": "I0044",
+    "gramps_id": "I00044",
     "data": {"object_type": "person", "gender": "unknown"},
 }
 
@@ -612,7 +616,7 @@ def _answer(app, monkeypatch, tree, proposal, args=None, repeat=False):
     monkeypatch.setenv("OPENAI_API_KEY", "key")
     monkeypatch.setattr("gramps_webapi.api.llm.create_agent", create)
     return answer_with_agent(
-        prompt="Set the gender of I0044 to unknown",
+        prompt="Set the gender of I00044 to unknown",
         tree=tree,
         include_private=True,
         user_id=USER_ID,
@@ -630,7 +634,7 @@ def test_agent_proposes(app, monkeypatch, tree):
 def test_agent_gives_up_on_invalid_arguments(app, monkeypatch, tree):
     """A model that keeps sending invalid arguments gets a clear error."""
     # the Gramps ID inside the data, which doesn't have it
-    args = {"data": {"object_type": "person", "gramps_id": "I0044", "gender": "male"}}
+    args = {"data": {"object_type": "person", "gramps_id": "I00044", "gender": "male"}}
     with pytest.raises(HTTPException) as excinfo:
         _answer(app, monkeypatch, tree, Proposal(), args=args, repeat=True)
     assert excinfo.value.code == 502
@@ -699,7 +703,7 @@ def test_duplicate_event(ctx):
     """An event like one the person has already is not added again."""
     first = propose_change(
         ctx,
-        gramps_id="I0044",
+        gramps_id="I00044",
         data=_data(
             object_type="person",
             events=[{"event_type": "Residence", "date": "1870"}],
@@ -708,7 +712,7 @@ def test_duplicate_event(ctx):
     assert first.startswith("Proposed"), first
     again = propose_change(
         ctx,
-        gramps_id="I0044",
+        gramps_id="I00044",
         data=_data(
             object_type="person",
             events=[{"event_type": "Residence", "date": "1870"}],
@@ -728,9 +732,9 @@ def test_unknown_field():
     "gramps_id, data",
     [
         # children are only ever added, so an empty list changes nothing
-        ("F0017", {"object_type": "family", "children": []}),
-        # the gender I0044 has already (test_approve changes the given name)
-        ("I0044", {"object_type": "person", "gender": "male"}),
+        ("F00017", {"object_type": "family", "children": []}),
+        # the gender I00044 has already (test_approve changes the given name)
+        ("I00044", {"object_type": "person", "gender": "male"}),
     ],
 )
 def test_no_effect(ctx, gramps_id, data):

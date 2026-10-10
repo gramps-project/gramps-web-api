@@ -166,7 +166,8 @@ class TestObjectQueryMedia(unittest.TestCase):
         )
         self.assertEqual(rv.status_code, 200)
         descs = [item["desc"] or "" for item in rv.json["items"]]
-        self.assertEqual(descs, sorted(descs))
+        # text columns sort case-insensitively (NOCASE collation)
+        self.assertEqual(descs, sorted(descs, key=str.lower))
 
     def test_where_desc_column(self):
         header = fetch_header(self.client)
@@ -328,8 +329,6 @@ class TestObjectQuerySqlProxiedEquivalence(unittest.TestCase):
             body = _combo_where_filtered_and_sorted(column)
             with self.subTest(url=url, body=body):
                 sql_items = self._fetch_all(url, header, body, page_size=1)
-                proxied_items = self._fetch_all_proxied(
-                    url, header, body, page_size=1
-                )
+                proxied_items = self._fetch_all_proxied(url, header, body, page_size=1)
                 self.assertEqual(sql_items, proxied_items)
                 self.assertGreater(len(sql_items), 1)

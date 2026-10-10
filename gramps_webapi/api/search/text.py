@@ -144,6 +144,8 @@ FIELD_SPECS: dict[str, FieldSpec] = {
             "media_list",
             # LDS ordinances, whose only text is a temple code
             "lds_ord_list",
+            # an ID and sync timestamps
+            "familysearch_sync",
         ),
     ),
     "Family": FieldSpec(

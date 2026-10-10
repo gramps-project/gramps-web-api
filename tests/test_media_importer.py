@@ -288,7 +288,7 @@ def test_file_name_fallback(setup, original_path):
     result = MediaImporter(tree, "uid", db_handle, zip_file_name)()
     assert counts(result) == (1, 1, 0)
     assert result["not_found"] == []
-    obj = get_media_by_id(db_handle, "O0000")
+    obj = get_media_by_id(db_handle, "O00000")
     assert obj.get_path() == "Family/grandpa.jpg"
     assert obj.get_checksum() == checksums[0]
     assert os.path.isfile(os.path.join(media_dir(temp_dir), "Family", "grandpa.jpg"))
@@ -304,7 +304,7 @@ def test_file_name_fallback_ambiguous_paths(setup):
     result = MediaImporter(tree, "uid", db_handle, zip_file_name)()
     assert counts(result) == (2, 0, 0)
     assert not_found_paths(result) == set(paths)
-    assert get_media_by_id(db_handle, "O0000").get_path() == paths[0]
+    assert get_media_by_id(db_handle, "O00000").get_path() == paths[0]
 
 
 def test_file_name_fallback_ambiguous_members(setup):
@@ -327,7 +327,7 @@ def test_same_path_shared_by_objects(setup):
     zip_file_name = os.path.join(temp_dir, ZIP_NAME)
     result = MediaImporter(tree, "uid", db_handle, zip_file_name)()
     assert counts(result) == (2, 2, 0)
-    for gramps_id in ["O0000", "O0001"]:
+    for gramps_id in ["O00000", "O00001"]:
         assert get_media_by_id(db_handle, gramps_id).get_path() == "photo.jpg"
 
 
@@ -342,9 +342,9 @@ def test_unmatched_empty_checksums_counted(setup):
     assert counts(result) == (4, 1, 0)
     assert not_found_paths(result) == {"a.jpg", "b.jpg", "c.jpg"}
     assert {obj["gramps_id"] for obj in result["not_found"]} == {
-        "O0001",
-        "O0002",
-        "O0003",
+        "O00001",
+        "O00002",
+        "O00003",
     }
 
 
@@ -407,7 +407,7 @@ def test_file_name_fallback_existing_different_file(setup):
     result = mi()
     assert counts(result) == (1, 0, 0)
     assert not_found_paths(result) == {path}
-    obj = get_media_by_id(db_handle, "O0000")
+    obj = get_media_by_id(db_handle, "O00000")
     assert obj.get_path() == path
     assert obj.get_checksum() == ""
     assert not mi.paths_changed
@@ -429,7 +429,7 @@ def test_file_name_fallback_existing_same_file(setup):
     with patch("gramps_webapi.api.media_importer.set_tree_usage") as set_usage:
         result = mi()
     assert counts(result) == (1, 1, 0)
-    obj = get_media_by_id(db_handle, "O0000")
+    obj = get_media_by_id(db_handle, "O00000")
     assert obj.get_path() == "photo.jpg"
     assert obj.get_checksum() == checksums[0]
     assert mi.paths_changed
@@ -464,7 +464,7 @@ def test_file_name_fallback_destination_claimed(setup):
     result = MediaImporter(tree, "uid", db_handle, zip_file_name)()
     assert counts(result) == (2, 1, 0)
     assert not_found_paths(result) == {r"C:\Pictures\photo.jpg"}
-    assert get_media_by_id(db_handle, "O0000").get_checksum() == ""
+    assert get_media_by_id(db_handle, "O00000").get_checksum() == ""
     with open(os.path.join(media_dir(temp_dir), "photo.jpg"), "rb") as f:
         assert get_checksum(f) == checksums[1]
 
@@ -483,8 +483,8 @@ def test_nothing_committed_if_quota_exceeded(setup):
         with pytest.raises(ValueError, match="quota exceeded"):
             mi()
     assert not mi.paths_changed
-    assert get_media_by_id(db_handle, "O0000").get_checksum() == ""
-    obj = get_media_by_id(db_handle, "O0001")
+    assert get_media_by_id(db_handle, "O00000").get_checksum() == ""
+    obj = get_media_by_id(db_handle, "O00001")
     assert obj.get_path() == r"C:\Pictures\grandpa.jpg"
     assert obj.get_checksum() == ""
 
@@ -503,7 +503,7 @@ def test_failed_upload_not_committed(setup):
         result = mi()
     assert counts(result) == (1, 0, 1)
     assert result["not_found"] == []
-    obj = get_media_by_id(db_handle, "O0000")
+    obj = get_media_by_id(db_handle, "O00000")
     assert obj.get_path() == path
     assert obj.get_checksum() == ""
     assert not mi.paths_changed
@@ -552,7 +552,7 @@ def test_windows_path_kept(setup):
     zip_file_name = os.path.join(temp_dir, ZIP_NAME)
     result = MediaImporter(tree, "uid", db_handle, zip_file_name)()
     assert counts(result) == (1, 1, 0)
-    obj = get_media_by_id(db_handle, "O0000")
+    obj = get_media_by_id(db_handle, "O00000")
     assert obj.get_path() == "Family\\grandpa.jpg"
     assert obj.get_checksum() == checksums[0]
     assert os.path.isfile(os.path.join(media_dir(temp_dir), "Family", "grandpa.jpg"))
