@@ -43,7 +43,7 @@ class DateFormatQueryArgs(Schema):
     """Query argument for choosing a Gramps date display format."""
 
     date_format = fields.Integer(
-        load_default=None,
+        load_default=0,
         validate=validate.Range(min=0),
         metadata={
             "description": (
