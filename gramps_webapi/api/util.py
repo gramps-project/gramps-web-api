@@ -50,7 +50,6 @@ from flask_jwt_extended.exceptions import WrongTokenError
 from gramps.cli.clidbman import NAME_FILE, CLIDbManager
 from gramps.gen.config import config
 from gramps.gen.const import GRAMPS_LOCALE
-from gramps.gen.datehandler import get_date_formats
 from gramps.gen.db.base import DbReadBase
 from gramps.gen.db.dbconst import DBBACKEND
 from gramps.gen.db.exceptions import DbUpgradeRequiredError
