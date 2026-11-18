@@ -116,6 +116,7 @@ from .resources.objects import (
     CreateObjectsResource,
     DeleteObjectsByHandleResource,
     DeleteObjectsResource,
+    EditObjectsByHandleResource,
 )
 from .resources.ocr import MediaOcrResource
 from .resources.oidc import (
@@ -134,7 +135,11 @@ from .resources.places import (
     PlacesResource,
 )
 from .resources.push_subscriptions import UserPushSubscriptionsResource
-from .resources.relations import RelationResource, RelationsResource
+from .resources.relations import (
+    RelationPathsResource,
+    RelationResource,
+    RelationsResource,
+)
 from .resources.reports import (
     ReportFileResource,
     ReportFileResultResource,
@@ -273,6 +278,12 @@ register_endpt(
     DeleteObjectsByHandleResource,
     "/objects/delete-by-handle/",
     "delete_objects_by_handle",
+    tags=["Transactions"],
+)
+register_endpt(
+    EditObjectsByHandleResource,
+    "/objects/edit-by-handle/",
+    "edit_objects_by_handle",
     tags=["Transactions"],
 )
 # Transactions
@@ -742,6 +753,12 @@ register_endpt(
     RelationsResource,
     "/relations/<string:handle1>/<string:handle2>/all",
     "relations",
+    tags=["Relations"],
+)
+register_endpt(
+    RelationPathsResource,
+    "/relations/<string:handle1>/<string:handle2>/paths",
+    "relation-paths",
     tags=["Relations"],
 )
 # Living

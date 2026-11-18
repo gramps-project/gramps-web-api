@@ -54,7 +54,12 @@ from .api.resources.schemas import (
     TagSchema,
 )
 from .api.tasks import run_task, send_telemetry_task
-from .api.telemetry import get_server_uuid, should_send_telemetry
+from .api.telemetry import (
+    get_server_uuid,
+    get_telemetry_payload,
+    should_send_telemetry,
+    update_telemetry_timestamp,
+)
 from .api.util import close_db, get_tree_from_jwt
 from .auth import user_db
 from .auth.oidc import init_oidc
@@ -63,7 +68,7 @@ from .const import API_PREFIX, ENV_CONFIG_FILE, TREE_MULTI, VERSION
 from .dbmanager import WebDbManager
 from .future_gramps import apply_patches as apply_future_gramps_patches
 from .sentry import init_sentry
-from .util import pin_postgres_driver
+from .util import pin_postgres_driver, set_gramps_resources_env
 from .util.celery import create_celery
 
 _LOG = logging.getLogger(__name__)
@@ -84,6 +89,7 @@ def deprecated_config_from_env(app):
 def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = True):
     """Flask application factory."""
     apply_future_gramps_patches()
+    set_gramps_resources_env()
 
     app = Flask(__name__)
 
@@ -380,7 +386,13 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
             return None
         try:
             if should_send_telemetry():
-                run_task(send_telemetry_task, tree=tree_id)
+                # Update the timestamp before queueing, so that the next
+                # request doesn't queue another task (and a failed send does
+                # not trigger an immediate retry). Build the payload here, so
+                # the server UUID comes from the web process's cache.
+                update_telemetry_timestamp()
+                payload = get_telemetry_payload(tree_id)
+                run_task(send_telemetry_task, tree=tree_id, payload=payload)
         except Exception as exc:
             _LOG.warning("Telemetry error: %s", exc)
 
