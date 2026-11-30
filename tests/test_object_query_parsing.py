@@ -514,7 +514,11 @@ def test_compile_query_renders_postgresql_physical_name_for_desc_order_by():
         after=None,
     )
     sql, _ = compile_query(MEDIA, query, dialect=Dialect.POSTGRESQL)
-    assert "ORDER BY desc_ ASC" in sql
+    # GOQL >= 0.5.21 wraps string sort keys for case-insensitive ordering
+    # (`translate(desc_, ...) COLLATE "C"`); only the column name matters here
+    order_by = sql.split("ORDER BY", 1)[1]
+    assert "desc_" in order_by
+    assert '"desc"' not in order_by
 
 
 def test_compile_query_renders_postgresql_physical_name_for_desc_where():
