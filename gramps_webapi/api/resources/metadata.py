@@ -210,6 +210,7 @@ def _get_server_metadata() -> dict[str, Any]:
         "server": {
             "multi_tree": is_multi_tree,
             "task_queue": bool(current_app.config["CELERY_CONFIG"]),
+            "date_formats": True,
             "ocr": has_ocr,
             "ocr_languages": ocr_languages,
             # semantic search was removed in 3.25.0; kept for older clients
