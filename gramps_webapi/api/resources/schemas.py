@@ -55,6 +55,40 @@ class DateFormatQueryArgs(Schema):
     )
 
 
+class DateFormatsQueryArgs(Schema):
+    """Query arguments for listing date display formats."""
+
+    locale = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1, max=5),
+        metadata={
+            "description": (
+                "Language code whose date formats should be returned. If omitted "
+                "or unavailable, the server's default locale is used."
+            )
+        },
+    )
+
+
+class DateFormatOptionSchema(_Base):
+    """A date format index and its locale-specific label."""
+
+    format = fields.Int(metadata={"description": "Date format index."})
+    label = fields.Str(metadata={"description": "Locale-specific format label."})
+
+
+class DateFormatsSchema(_Base):
+    """Available date formats for a locale."""
+
+    locale = fields.Str(
+        metadata={"description": "Effective Gramps language code."},
+    )
+    formats = fields.List(
+        fields.Nested(DateFormatOptionSchema),
+        metadata={"description": "Date format options in index order."},
+    )
+
+
 def validate_push_endpoint(value: str) -> str:
     """Validate a browser-provided push endpoint without contacting it."""
     try:
@@ -2551,6 +2585,11 @@ class ServerSchema(_Base):
         metadata={
             "description": "Whether a task queue is available, so that long-running"
             " operations return a task rather than a result."
+        },
+    )
+    date_formats = fields.Bool(
+        metadata={
+            "description": "Whether locale-specific date format options can be queried."
         },
     )
     ocr = fields.Bool(

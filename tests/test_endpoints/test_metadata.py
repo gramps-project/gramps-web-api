@@ -62,6 +62,7 @@ class TestMetadata(unittest.TestCase):
         for key in [
             "multi_tree",
             "task_queue",
+            "date_formats",
             "ocr",
             "semantic_search",
             "chat",
