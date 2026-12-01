@@ -21,7 +21,7 @@
 
 from flask import current_app
 from flask_jwt_extended import get_jwt_identity
-from marshmallow import Schema, validate
+from marshmallow import EXCLUDE, Schema, validate
 from webargs import fields
 
 from ..util import (
@@ -46,6 +46,8 @@ from ..auth import has_permissions, require_permissions
 _MAX_IMAGES = 4
 # base64 of 10 MiB, plus room for a data URL header
 _MAX_IMAGE_CHARS = 4 * (10 * 1024 * 1024) // 3 + 100
+# keep in sync with gramps_webapi.api.llm.docs
+MAX_CLIENT_LENGTH = 100
 
 
 class ChatMessageSchema(Schema):
@@ -128,6 +130,26 @@ class ChatQueryArgs(Schema):
     )
 
 
+class ChatHeaderArgs(Schema):
+    """Header arguments for POST /chat/."""
+
+    class Meta:
+        """Ignore all other headers."""
+
+        unknown = EXCLUDE
+
+    client = fields.Str(
+        data_key="Gramps-Client",
+        load_default=None,
+        metadata={
+            "description": "Name and version of the app sending the request, "
+            "like a user agent, e.g. 'Gramps Web/26.11.0'. The assistant uses "
+            "it to tell whether features described in the documentation are "
+            f"available. Only the first {MAX_CLIENT_LENGTH} characters are used."
+        },
+    )
+
+
 def _normalize_images(images: list[str] | None) -> list[str] | None:
     """Validate and downscale attached images, or abort."""
     if not images:
@@ -150,7 +172,8 @@ class ChatResource(ProtectedResource):
     @api_blueprint.response(200, ChatResponseSchema())
     @api_blueprint.arguments(ChatBodyArgs, location="json")
     @api_blueprint.arguments(ChatQueryArgs, location="query")
-    def post(self, args_json, args_query):
+    @api_blueprint.arguments(ChatHeaderArgs, location="headers")
+    def post(self, args_json, args_query, args_headers):
         """Create a chat response."""
         require_permissions({PERM_USE_CHAT})
         # each image counts as another message, see process_chat
@@ -177,6 +200,7 @@ class ChatResource(ProtectedResource):
                 allow_write_proposals=allow_write_proposals,
                 images=images,
                 previous_proposal=args_json.get("previous_proposal"),
+                client=args_headers["client"],
             )
             if isinstance(task, AsyncResult):
                 return make_task_response(task)
@@ -194,6 +218,7 @@ class ChatResource(ProtectedResource):
                 allow_write_proposals=allow_write_proposals,
                 images=images,
                 previous_proposal=args_json.get("previous_proposal"),
+                client=args_headers["client"],
             )
         except ValueError:
             abort_with_message(422, "Invalid message format")
