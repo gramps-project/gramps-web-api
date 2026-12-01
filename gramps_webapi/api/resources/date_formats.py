@@ -17,6 +17,7 @@ class DateFormatsResource(ProtectedResource, GrampsJSONEncoder):
     def get(self, args) -> Response:
         """List date display formats for a locale."""
         locale = get_locale_for_language(args["locale"], default=True)
+        assert locale is not None
         return self.response(
             200,
             {
