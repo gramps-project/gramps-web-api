@@ -117,7 +117,11 @@ def _page_path(page: str, index_url: str) -> str:
     The page can be its URL, with or without the .md suffix (the pages link
     each other without it), or its path.
     """
-    path = urlsplit(urljoin(index_url, page.strip())).path
+    try:
+        path = urlsplit(urljoin(index_url, page.strip())).path
+    except ValueError:
+        # e.g. "https://[invalid/page", not a page of the index either
+        return ""
     if not path.endswith(".md"):
         path = path.rstrip("/") + ".md"
     return path
@@ -159,6 +163,11 @@ def get_documentation(
     index_url = ctx.deps.docs_url
     if not index_url:
         return "The documentation is not available."
+    if offset and not page.strip():
+        return (
+            "An offset needs a page. Call get_documentation with both the "
+            "page and the offset."
+        )
     versions = _versions(ctx.deps.client)
     try:
         index = _fetch(index_url)
@@ -171,7 +180,9 @@ def get_documentation(
                 "get_documentation without a page for the list of pages."
             )
         limit = min(ctx.deps.max_context_length // 2, 10000)
-        content = _page(_fetch(url), offset, limit, "get_documentation")
+        # the page is optional, so the instruction to read on must name it
+        tool = f'get_documentation(page="{url}")'
+        content = _page(_fetch(url), offset, limit, tool)
         return f"{versions}\n\n{content}"
     except requests.RequestException as e:
         logger.warning("Could not fetch the documentation: %s", e)

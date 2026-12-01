@@ -137,6 +137,8 @@ def test_page_of_omitted_section(fetched):
         "https://docs.example.org/user-guide/missing.md",
         "https://docs.example.org/llms-full.txt",
         "http://localhost:5000/api/metadata/",
+        # can't be parsed
+        "https://[invalid/user-guide/lists.md",
     ],
 )
 def test_page_not_in_index(fetched, page):
@@ -156,11 +158,22 @@ def test_long_page_is_paged(fetched):
     """Long pages are returned in sections."""
     ctx = _ctx(max_context_length=2000)
     result = get_documentation(ctx, page="https://docs.example.org/user-guide.md")
-    assert "Call get_documentation with offset=1000" in result
+    # the instruction names the page, which is optional
+    assert (
+        'Call get_documentation(page="https://docs.example.org/user-guide.md") '
+        "with offset=1000"
+    ) in result
     result = get_documentation(
         ctx, page="https://docs.example.org/user-guide.md", offset=3000
     )
     assert "end of text" in result
+
+
+def test_offset_without_page(fetched):
+    """An offset without a page is an error, not a request for the index."""
+    result = get_documentation(_ctx(), offset=1000)
+    assert "An offset needs a page" in result
+    assert not fetched
 
 
 def test_pages_are_cached(fetched):
