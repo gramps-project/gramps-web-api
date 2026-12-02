@@ -49,9 +49,14 @@ class OneRelationshipTest(unittest.TestCase):
     (LINE - 1)th cousins. The couple also has an adopted child, the father a
     child with a second partner, and two people on the lines a child
     together (pedigree collapse).
+
+    "t1" is adopted by "l1" and a birth child of "r1"; "t2" is the other way
+    round. Siblings "s1" and "s2" are children of a family without recorded
+    parents, and have the children "n1" and "n2".
     """
 
     db: ClassVar[Any]
+    adoptions: ClassVar[set[tuple[str, str]]]
     people: ClassVar[dict[str, Person]]
 
     @classmethod
@@ -60,7 +65,8 @@ class OneRelationshipTest(unittest.TestCase):
         cls.db.load(":memory:")
         handles = {}
         names = [("top_f", M), ("top_m", F), ("second", F), ("half", M)]
-        names += [("adopted", F), ("collapse", M)]
+        names += [("adopted", F), ("collapse", M), ("t1", M), ("t2", M)]
+        names += [("s1", M), ("s2", F), ("n1", M), ("n2", F)]
         names += [(f"l{i}", M) for i in range(1, LINE + 1)]
         names += [(f"r{i}", F) for i in range(1, LINE + 1)]
         with DbTxn("Create tree", cls.db) as trans:
@@ -72,9 +78,16 @@ class OneRelationshipTest(unittest.TestCase):
                 ("top_f", "top_m", ["l1", "r1", "adopted"]),
                 ("top_f", "second", ["half"]),
                 ("l3", "r3", ["collapse"]),
+                ("l1", None, ["t1", "t2"]),
+                (None, "r1", ["t1", "t2"]),
+                (None, None, ["s1", "s2"]),
+                ("s1", None, ["n1"]),
+                (None, "s2", ["n2"]),
             ]
             families += [(f"l{i}", None, [f"l{i + 1}"]) for i in range(1, LINE)]
             families += [(None, f"r{i}", [f"r{i + 1}"]) for i in range(1, LINE)]
+            # (child, parent) -> adopted
+            cls.adoptions = {("t1", "l1"), ("t2", "r1")}
             for father, mother, children in families:
                 cls._add_family(trans, handles, father, mother, children)
         cls.people = {
@@ -93,7 +106,7 @@ class OneRelationshipTest(unittest.TestCase):
         for child in children:
             ref = ChildRef()
             ref.set_reference_handle(handles[child])
-            if child == "adopted":
+            if child == "adopted" or (child, father or mother) in cls.adoptions:
                 ref.set_mother_relation(ChildRefType.ADOPTED)
                 ref.set_father_relation(ChildRefType.ADOPTED)
             family.add_child_ref(ref)
@@ -154,3 +167,33 @@ class OneRelationshipTest(unittest.TestCase):
                         self._get(name1, name2, depth),
                         tuple(self._gramps(name1, name2, depth)),
                     )
+
+    def test_birth_line_preferred(self):
+        """An adoption further down a line doesn't hide a birth line.
+
+        Both lines from "top_f" down to t1 and t2 start with a birth child,
+        so the choice must look further down. One of t1 and t2 takes the
+        adoptive line first, whichever handle sorts first.
+        """
+        for name1, name2 in (("t1", "half"), ("half", "t1"), ("t2", "half")):
+            with self.subTest(name1=name1, name2=name2):
+                rel = self._get(name1, name2, depth=6)
+                self.assertEqual(rel, tuple(self._gramps(name1, name2, depth=6)))
+                self.assertNotIn("step", rel[0])
+
+    def test_family_without_parents(self):
+        """Children of a family without recorded parents are siblings."""
+        cases = {
+            ("s1", "s2"): ("sister", 1, 1),
+            ("s2", "s1"): ("brother", 1, 1),
+            ("s1", "n2"): ("niece", 1, 2),
+            ("n2", "s1"): ("uncle", 2, 1),
+            ("n1", "n2"): ("first cousin", 2, 2),
+        }
+        for (name1, name2), expected in cases.items():
+            with self.subTest(name1=name1, name2=name2):
+                rel = self._get(name1, name2, depth=6)
+                self.assertEqual(rel, expected)
+                self.assertEqual(rel, tuple(self._gramps(name1, name2, depth=6)))
+        # the family counts as a generation, as in Gramps
+        self.assertEqual(self._get("n1", "n2", depth=2), ("", -1, -1))
