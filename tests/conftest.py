@@ -19,7 +19,14 @@
 
 """Pytest configuration."""
 
+import os
+
 import pytest
+
+# Configuration from the environment, such as the dev container's, would
+# override the config each test sets up, so tests must never see it.
+for _key in [key for key in os.environ if key.startswith("GRAMPSWEB_")]:
+    del os.environ[_key]
 
 
 @pytest.fixture(autouse=True, scope="module")
