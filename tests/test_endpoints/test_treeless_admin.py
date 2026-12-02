@@ -28,7 +28,12 @@ from gramps.cli.clidbman import CLIDbManager
 from gramps.gen.dbstate import DbState
 
 from gramps_webapi.app import create_app
-from gramps_webapi.auth import add_user, get_all_user_details, user_db
+from gramps_webapi.auth import (
+    add_user,
+    get_all_user_details,
+    get_number_users,
+    user_db,
+)
 from gramps_webapi.auth.const import ROLE_ADMIN, ROLE_OWNER
 from gramps_webapi.const import ENV_CONFIG_FILE, TEST_AUTH_CONFIG
 
@@ -208,12 +213,11 @@ class TestTreelessAdmin(unittest.TestCase):
             # widening is opt-in and explicit
             everyone = get_all_user_details(tree=None, all_trees=True)
             assert {user["name"] for user in everyone} == {"admin", "empty", "owner"}
-            # a real tree ID is unaffected
+            # a real tree ID is unaffected: in a multi-tree setup, treeless
+            # users belong to no tree
             scoped = get_all_user_details(tree=self.tree)
             assert {user["name"] for user in scoped} == {"owner"}
-            # ... and picks up treeless users only when asked
-            scoped = get_all_user_details(tree=self.tree, include_treeless=True)
-            assert {user["name"] for user in scoped} == {"owner", "admin", "empty"}
+            assert get_number_users(tree=self.tree) == 1
 
     def test_treeless_admin_cannot_bulk_create_treeless_user(self):
         """Bulk creation follows the same rule as single creation."""

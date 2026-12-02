@@ -34,6 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.functions import coalesce
 
 from ..const import DB_CONFIG_ALLOWED_KEYS
+from ..single_tree import treeless_users_belong_to
 from .const import (
     ACCESS_TOKEN_LABEL_MAX_LENGTH,
     ACCESS_TOKEN_MAX_PER_SCOPE,
@@ -592,7 +593,6 @@ def delete_user_push_subscription(
 def get_all_user_details(
     tree: str | None,
     all_trees: bool = False,
-    include_treeless=False,
     include_guid: bool = False,
     include_oidc_accounts: bool = False,
 ) -> List[Dict[str, Any]]:
@@ -607,12 +607,11 @@ def get_all_user_details(
     and that must not silently widen the query to every tree. Pass
     all_trees=True to say so explicitly.
 
-    If include_treeless is True, include also users with empty tree ID.
+    In a single-tree setup, the configured tree's users include the users
+    without a tree, see gramps_webapi.single_tree.
     If include_oidc_accounts is True, include OIDC provider information.
     """
-    users = _get_users_query(
-        tree=tree, all_trees=all_trees, include_treeless=include_treeless
-    ).all()
+    users = _get_users_query(tree=tree, all_trees=all_trees).all()
     return [
         _get_user_detail(
             user, include_guid=include_guid, include_oidc_accounts=include_oidc_accounts
@@ -624,7 +623,6 @@ def get_all_user_details(
 def get_user_details_page(
     tree: str | None,
     all_trees: bool = False,
-    include_treeless: bool = False,
     user_id: uuid.UUID | None = None,
     roles: Sequence[int] | None = None,
     page: int | None = None,
@@ -638,9 +636,7 @@ def get_user_details_page(
     additionally be filtered by ID and by role. If page is given, only that
     page of the result is returned; the count is always the total count.
     """
-    query = _get_users_query(
-        tree=tree, all_trees=all_trees, include_treeless=include_treeless
-    )
+    query = _get_users_query(tree=tree, all_trees=all_trees)
     if user_id is not None:
         query = query.filter(User.id == user_id)
     if roles is not None:
@@ -658,19 +654,28 @@ def get_user_details_page(
     return details, total_count
 
 
-def _get_users_query(tree: str | None, all_trees: bool, include_treeless: bool):
+def _get_users_query(tree: str | None, all_trees: bool):
     """Return a query for the users in scope, see get_all_user_details()."""
     query = user_db.session.query(User)  # pylint: disable=no-member
     if not all_trees:
-        # treat "" and NULL equally, like fill_tree()
-        is_treeless = coalesce(User.tree, "") == ""
         if not tree:
-            query = query.filter(is_treeless)
-        elif include_treeless:
-            query = query.filter(sa.or_(User.tree == tree, is_treeless))
+            query = query.filter(_is_treeless())
         else:
-            query = query.filter(User.tree == tree)
+            query = query.filter(_belongs_to_tree(tree))
     return query
+
+
+def _is_treeless():
+    """Return a filter for users without a tree."""
+    # treat "" and NULL equally, like fill_tree()
+    return coalesce(User.tree, "") == ""
+
+
+def _belongs_to_tree(tree: str):
+    """Return a filter for the users of a tree, see gramps_webapi.single_tree."""
+    if treeless_users_belong_to(tree):
+        return sa.or_(User.tree == tree, _is_treeless())
+    return User.tree == tree
 
 
 def get_permissions(username: str, tree: str | None) -> Set[str]:
@@ -690,15 +695,10 @@ def get_permissions(username: str, tree: str | None) -> Set[str]:
     return permissions
 
 
-def get_owner_emails(
-    tree: str, include_admins: bool = False, include_treeless: bool = False
-) -> List[str]:
+def get_owner_emails(tree: str, include_admins: bool = False) -> List[str]:
     """Get e-mail addresses of all tree owners (and optionally include site admins)."""
     query = user_db.session.query(User)  # pylint: disable=no-member
-    if include_treeless:
-        query = query.filter(sa.or_(User.tree == tree, User.tree.is_(None)))
-    else:
-        query = query.filter(User.tree == tree)
+    query = query.filter(_belongs_to_tree(tree))
     if include_admins:
         query = query.filter(sa.or_(User.role == ROLE_OWNER, User.role == ROLE_ADMIN))
     else:
@@ -718,7 +718,7 @@ def get_number_users(
     if roles is not None:
         query = query.filter(User.role.in_(roles))
     if tree is not None:
-        query = query.filter_by(tree=tree)
+        query = query.filter(_belongs_to_tree(tree))
     return query.count()
 
 

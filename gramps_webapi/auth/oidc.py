@@ -451,7 +451,6 @@ def create_or_update_oidc_user(
             tree=user_tree_id,
             # for single-tree setups, send e-mail also to admins
             include_admins=not is_multi,
-            include_treeless=not is_multi,
         )
 
     return user_guid

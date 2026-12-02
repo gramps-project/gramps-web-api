@@ -8,7 +8,7 @@ import os
 from functools import wraps
 from typing import Callable, Collection
 
-from flask import Response, current_app, g, request
+from flask import Response, g, request
 from flask_caching import Cache
 from gramps.gen.errors import HandleError
 
@@ -23,7 +23,7 @@ from gramps_webapi.api.util import (
 )
 from gramps_webapi.auth import get_all_user_details
 from gramps_webapi.auth.const import PERM_VIEW_PRIVATE
-from gramps_webapi.const import MIME_PDF, TREE_MULTI
+from gramps_webapi.const import MIME_PDF
 
 thumbnail_cache = Cache()
 request_cache = Cache()
@@ -193,11 +193,9 @@ thumbnail_cache_decorator = thumbnail_cache.cached(
 )
 
 
-def _fetch_user_dict(tree: str | None, include_treeless: bool) -> dict[str, dict]:
+def _fetch_user_dict(tree: str | None) -> dict[str, dict]:
     """Get a mapping of user IDs to user names from the auth database."""
-    users = get_all_user_details(
-        tree=tree, include_treeless=include_treeless, include_guid=True
-    )
+    users = get_all_user_details(tree=tree, include_guid=True)
     return {
         str(user["user_id"]): {"name": user["name"], "full_name": user["full_name"]}
         for user in users
@@ -211,11 +209,10 @@ def get_user_dict(user_ids: Collection[str] = ()) -> dict[str, dict]:
     not in the cache yet is never reported as unknown.
     """
     tree = get_tree_from_jwt()
-    include_treeless = current_app.config["TREE"] != TREE_MULTI
-    cache_key = f"user_dict:{tree}:{int(include_treeless)}"
+    cache_key = f"user_dict:{tree}"
     user_dict = request_cache.get(cache_key)
     if user_dict is None or any(user_id not in user_dict for user_id in user_ids):
-        user_dict = _fetch_user_dict(tree, include_treeless)
+        user_dict = _fetch_user_dict(tree)
         request_cache.set(cache_key, user_dict, timeout=USER_DICT_CACHE_TIMEOUT)
     return user_dict
 

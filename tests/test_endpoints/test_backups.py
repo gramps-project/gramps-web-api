@@ -51,9 +51,7 @@ from gramps_webapi.auth.const import ROLE_ADMIN, ROLE_EDITOR, ROLE_OWNER
 from gramps_webapi.const import (
     ENV_CONFIG_FILE,
     TEST_EMPTY_GRAMPS_AUTH_CONFIG,
-    TREE_MULTI,
 )
-
 from gramps_webapi.util.task_state import (
     LOCK_BACKUP,
     LOCK_WRITE,
@@ -331,7 +329,10 @@ class TestBackups(unittest.TestCase):
         with self.test_app.app_context():
             add_user(name="member_of_tree", password="x", role=1, tree=self.tree)
             try:
-                with patch.dict(self.test_app.config, {"TREE": TREE_MULTI}):
+                # the tree is resolved at startup, so patch the result
+                with patch(
+                    "gramps_webapi.single_tree.get_single_tree_id", return_value=None
+                ):
                     names = {user["name"] for user in _get_users(self.tree)}
             finally:
                 delete_user("member_of_tree")

@@ -313,11 +313,9 @@ class TokenCreateOwnerResource(Resource):
         if tree and not tree_exists(tree):
             abort(404)
         if get_all_user_details(
-            # only include treeless users in single-tree setup
             tree=tree,
             # without a tree, refuse if *any* user exists anywhere
             all_trees=not tree,
-            include_treeless=current_app.config["TREE"] != TREE_MULTI,
         ):
             # users already exist!
             abort_with_message(405, "Users already exist")

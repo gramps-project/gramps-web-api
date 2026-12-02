@@ -265,17 +265,19 @@ def send_email_new_user(
     email: str,
     tree: str,
     include_admins: bool,
-    include_treeless: bool,
+    include_treeless: bool | None = None,
 ):
-    """Send an email to owners to notify of a new registered user."""
+    """Send an email to owners to notify of a new registered user.
+
+    `include_treeless` is ignored and only accepted for tasks queued by an
+    earlier version: get_owner_emails() decides that by itself now.
+    """
     base_url = get_config("BASE_URL").rstrip("/")
     body = email_new_user(
         base_url=base_url, username=username, fullname=fullname, email=email
     )
     subject = _("New registered user")
-    emails = get_owner_emails(
-        tree=tree, include_admins=include_admins, include_treeless=include_treeless
-    )
+    emails = get_owner_emails(tree=tree, include_admins=include_admins)
     if emails:
         send_email(subject=subject, body=body, to=emails)
 

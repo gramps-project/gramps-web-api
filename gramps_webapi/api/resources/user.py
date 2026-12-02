@@ -257,9 +257,7 @@ class UsersResource(ProtectedResource):
             if args["tree"] is not None and args["tree"] != tree:
                 abort_with_message(403, "Not authorized to view other trees' users")
             # return only this tree's users
-            # only include treeless users in single-tree setup
-            is_single = current_app.config["TREE"] != TREE_MULTI
-            scope = {"tree": tree, "include_treeless": is_single}
+            scope = {"tree": tree}
 
         # the filters are applied on top of the permission-scoped query, so
         # tree/permission boundaries are always respected
@@ -973,8 +971,6 @@ class UserConfirmEmailResource(LimitedScopeProtectedResource):
                 tree=tree,
                 # for single-tree setups, send e-mail also to admins
                 include_admins=not is_multi,
-                # for single-tree setups, send e-mail to users with empty tree ID
-                include_treeless=not is_multi,
             )
         title = _("E-mail address confirmation")
         message = _(

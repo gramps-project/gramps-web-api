@@ -41,7 +41,7 @@ from .app import create_app
 from .auth import add_user, delete_user, fill_tree, get_guid, modify_user, user_db
 from .auth.const import ROLE_ADMIN
 from .const import ENV_CONFIG_FILE, TREE_MULTI
-from .dbmanager import WebDbManager
+from .single_tree import get_single_tree_id
 from .translogger import TransLogger
 from .undodb import migrate as migrate_undodb
 
@@ -260,6 +260,17 @@ def migrate_db(ctx):
     subprocess.run(cmd, env=env, check=True)
 
 
+def _tree_or_single_tree(app, tree: str | None) -> str:
+    """Return the given tree ID, defaulting to the single-tree setup's tree."""
+    if tree:
+        return tree
+    with app.app_context():
+        single_tree_id = get_single_tree_id()
+    if not single_tree_id:
+        raise ValueError("`tree` is required when multi-tree support is enabled.")
+    return single_tree_id
+
+
 @cli.group("search", help="Manage the full-text search index.")
 @click.option("--tree", help="Tree ID", default=None)
 # ignored since semantic search was removed, accepted for existing scripts
@@ -267,20 +278,7 @@ def migrate_db(ctx):
 @click.pass_context
 def search(ctx, tree, semantic):
     app = ctx.obj["app"]
-    if not tree:
-        if app.config["TREE"] == TREE_MULTI:
-            raise ValueError("`tree` is required when multi-tree support is enabled.")
-        if app.config.get("TREE_ID"):
-            # TREE_ID takes precedence: use dirname directly
-            tree = app.config["TREE_ID"]
-        else:
-            # needed for backwards compatibility!
-            dbmgr = WebDbManager(
-                name=app.config["TREE"],
-                create_if_missing=False,
-                ignore_lock=app.config["IGNORE_DB_LOCK"],
-            )
-            tree = dbmgr.dirname
+    tree = _tree_or_single_tree(app, tree)
     with app.app_context():
         ctx.obj["db_manager"] = get_db_manager(tree=tree)
         ctx.obj["tree"] = tree
@@ -371,16 +369,7 @@ def tree_list(ctx):
 @click.pass_context
 def grampsdb(ctx, tree):
     app = ctx.obj["app"]
-    if not tree:
-        if app.config["TREE"] == TREE_MULTI:
-            raise ValueError("`tree` is required when multi-tree support is enabled.")
-        if app.config.get("TREE_ID"):
-            # TREE_ID takes precedence: use dirname directly
-            tree = app.config["TREE_ID"]
-        else:
-            # needed for backwards compatibility!
-            dbmgr = WebDbManager(name=app.config["TREE"], create_if_missing=False)
-            tree = dbmgr.dirname
+    tree = _tree_or_single_tree(app, tree)
     with app.app_context():
         ctx.obj["db_manager"] = get_db_manager(tree=tree)
 
