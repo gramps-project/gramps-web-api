@@ -24,6 +24,7 @@ from gramps_webapi.api.util import (
 from gramps_webapi.auth import get_all_user_details
 from gramps_webapi.auth.const import PERM_VIEW_PRIVATE
 from gramps_webapi.const import MIME_PDF
+from gramps_webapi.single_tree import get_single_tree_id
 
 thumbnail_cache = Cache()
 request_cache = Cache()
@@ -209,7 +210,9 @@ def get_user_dict(user_ids: Collection[str] = ()) -> dict[str, dict]:
     not in the cache yet is never reported as unknown.
     """
     tree = get_tree_from_jwt()
-    cache_key = f"user_dict:{tree}"
+    # which users belong to the tree depends on the single-tree setup's tree,
+    # and the cache survives restarts that change the configuration
+    cache_key = f"user_dict:{tree}:{get_single_tree_id()}"
     user_dict = request_cache.get(cache_key)
     if user_dict is None or any(user_id not in user_dict for user_id in user_ids):
         user_dict = _fetch_user_dict(tree)

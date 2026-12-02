@@ -26,6 +26,7 @@ from unittest.mock import patch
 from gramps.cli.clidbman import CLIDbManager
 from gramps.gen.dbstate import DbState
 
+from gramps_webapi.api.cache import get_user_dict
 from gramps_webapi.api.util import get_tree_id_or_none
 from gramps_webapi.app import create_app
 from gramps_webapi.auth import (
@@ -43,7 +44,11 @@ from gramps_webapi.const import (
     TEST_AUTH_CONFIG,
     TEST_EMPTY_GRAMPS_AUTH_CONFIG,
 )
-from gramps_webapi.single_tree import get_single_tree_id, treeless_users_belong_to
+from gramps_webapi.single_tree import (  # pylint: disable=protected-access
+    _EXTENSION_KEY,
+    get_single_tree_id,
+    treeless_users_belong_to,
+)
 
 TREE_NAME = "Test Web API Single Tree"
 
@@ -121,6 +126,18 @@ class TestSingleTree(unittest.TestCase):
             set(get_owner_emails(tree=self.tree)),
             {"null@example.com", "empty@example.com"},
         )
+
+    def test_user_dict_cache_depends_on_single_tree(self):
+        """A mapping cached before a configuration change is not reused."""
+        null_owner = str(get_guid("null_owner"))
+        with (
+            self.app.test_request_context(),
+            patch("gramps_webapi.api.cache.get_tree_from_jwt", return_value=self.tree),
+        ):
+            # as if cached by the same server in a multi-tree setup
+            with patch.dict(self.app.extensions, {_EXTENSION_KEY: None}):
+                self.assertNotIn(null_owner, get_user_dict())
+            self.assertIn(null_owner, get_user_dict())
 
     def test_tree_column_is_not_filled(self):
         self.assertIsNone(get_user_details("null_owner")["tree"])
