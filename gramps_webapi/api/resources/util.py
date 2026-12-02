@@ -65,8 +65,9 @@ from gramps.gen.lib import (
 from gramps.gen.lib.json_utils import object_to_dict, object_to_string, remove_object
 from gramps.gen.lib.primaryobj import BasicPrimaryObject as GrampsObject
 from gramps.gen.plug import BasePluginManager
-from gramps.gen.relationship import get_relationship_calculator
+from gramps.gen.relationship import RelationshipCalculator, get_relationship_calculator
 from gramps.gen.soundex import soundex
+from gramps.gen.types import PersonHandle
 from gramps.gen.utils.db import (
     get_birth_or_fallback,
     get_death_or_fallback,
@@ -82,6 +83,12 @@ from gramps.gen.display.name import displayer as default_name_displayer
 import gramps_gedcom7
 
 from ...const import DISABLED_IMPORTERS, SEX_FEMALE, SEX_MALE, SEX_OTHER, SEX_UNKNOWN
+from ...future_gramps.relationship_path import (
+    FamilyLinkGraph,
+    LinkType,
+    _label,
+    _parse_blood,
+)
 from ...types import FilenameOrPath, Handle, TransactionJson
 from ..media import get_media_handler
 from ..util import (
@@ -2018,6 +2025,78 @@ def filter_missing_files(objects: list[Media]) -> list[Media]:
     return [obj for obj in objects if obj.handle not in handles_existing]
 
 
+def _descend(
+    calc: RelationshipCalculator,
+    graph: FamilyLinkGraph,
+    ancestor: PersonHandle,
+    generations: dict[PersonHandle, int],
+) -> list[PersonHandle]:
+    """Return a line from an ancestor down to the person `generations` is from.
+
+    `generations` maps each ancestor of that person to the number of
+    generations up to them, as returned by `_ancestor_generations`.
+    """
+    line = [ancestor]
+    for generation in range(generations[ancestor] - 1, -1, -1):
+        parent = line[-1]
+        # children on a shortest line down; with pedigree collapse there can
+        # be several, and like Gramps we prefer a birth child
+        children = [
+            child
+            for child in graph.children(parent)
+            if generations.get(child) == generation
+        ]
+        children.sort(
+            key=lambda child: not calc.only_birth(
+                graph.parent_code(calc, child, parent)
+            )
+        )
+        line.append(children[0])
+    return line
+
+
+def _ancestor_generations(
+    graph: FamilyLinkGraph,
+    handle1: PersonHandle,
+    handle2: PersonHandle,
+    depth: int,
+) -> tuple[dict[PersonHandle, int], dict[PersonHandle, int]]:
+    """Map each person's ancestors, and themselves, to the generations up.
+
+    Goes up both trees together, one generation at a time and fewer than
+    `depth` generations, and stops once the nearest common ancestors are
+    known, so close relatives don't need all ancestors up to `depth`.
+    """
+    up: tuple[dict[PersonHandle, int], ...] = ({handle1: 0}, {handle2: 0})
+    layers: tuple[list[PersonHandle], ...] = ([handle1], [handle2])
+    # the fewest generations in all to a common ancestor found so far
+    rank: int | None = None
+    for generation in range(1, depth):
+        # A common ancestor not found yet is at least this many generations
+        # up on one side. Stopping only when the best found is fewer keeps
+        # all the common ancestors that tie with it, to choose between them.
+        if rank is not None and rank < generation:
+            break
+        if not layers[0] and not layers[1]:
+            break
+        graph.read([*layers[0], *layers[1]])
+        next_layers: tuple[list[PersonHandle], ...] = ([], [])
+        for side, other_side in ((0, 1), (1, 0)):
+            for person in layers[side]:
+                for parent in graph.parents(person):
+                    if parent in up[side]:
+                        continue
+                    up[side][parent] = generation
+                    next_layers[side].append(parent)
+                    other = up[other_side].get(parent)
+                    if other is not None and (
+                        rank is None or generation + other < rank
+                    ):
+                        rank = generation + other
+        layers = next_layers
+    return up[0], up[1]
+
+
 def get_one_relationship(
     db_handle: DbReadBase,
     person1: Person,
@@ -2025,22 +2104,72 @@ def get_one_relationship(
     depth: int,
     locale: GrampsLocale = glocale,
 ) -> tuple[str, int, int]:
-    """Get a relationship string and the number of generations between the people."""
+    """Get the most relevant relationship like Gramps' `get_one_relationship`.
+
+    Returns the relationship string and the number of generations from each
+    person to the common ancestor, which are -1 for partners, the same person
+    and unrelated people. A common ancestor must be fewer than `depth`
+    generations away from either person.
+
+    Like Gramps, it looks for common ancestors, but it reads only the
+    ancestors of the two people, a generation at a time, rather than the
+    whole tree. The relationship is labelled as for /relations/.../paths.
+    """
+    # Only used for the relationship strings and codes of the locale's
+    # language; the search is done below.
     calc = get_relationship_calculator(reinit=True, clocale=locale)
-    # the relationship calculation can be slow when depth is set to a large value
-    # even when the relationship path is short. To avoid this, we are iterating
-    # trying once with depth = 5
-    if depth > 5:
-        calc.set_depth(5)
-        rel_string, dist_orig, dist_other = calc.get_one_relationship(
-            db_handle, person1, person2, extra_info=True, olocale=locale
-        )
-        if dist_orig > -1:
-            return rel_string, dist_orig, dist_other
-    calc.set_depth(depth)
-    return calc.get_one_relationship(
-        db_handle, person1, person2, extra_info=True, olocale=locale
+    calc._locale = locale  # as set by get_one_relationship, used by is_spouse
+
+    # Like Gramps, partners are reported as partners even if also related by
+    # blood. The search below only follows parent links.
+    if person1.handle == person2.handle:
+        return "", -1, -1
+    spouse_string = calc.is_spouse(db_handle, person1, person2)
+    if spouse_string:
+        return spouse_string, -1, -1
+
+    graph = FamilyLinkGraph.from_db(db_handle)
+    up1, up2 = _ancestor_generations(
+        graph, PersonHandle(person1.handle), PersonHandle(person2.handle), depth
     )
+    common = [ancestor for ancestor in up1 if ancestor in up2]
+    if not common:
+        return "", -1, -1
+
+    # Like Gramps: the fewest generations in all, then birth over step or
+    # adoptive. Both parents of a couple usually tie and give the same result.
+    rank = min(up1[ancestor] + up2[ancestor] for ancestor in common)
+    best = None
+    for ancestor in sorted(a for a in common if up1[a] + up2[a] == rank):
+        line1 = _descend(calc, graph, ancestor, up1)
+        line2 = _descend(calc, graph, ancestor, up2)
+        # The chain from person1 up and down to person2, in the shape of a
+        # blood path from find_connections. When the two lines leave the
+        # ancestor through children of the same family, a sibling step
+        # replaces the ancestor, so that the relationship is through that
+        # family (full siblings, first cousins, ...) rather than one parent.
+        if len(line1) > 1 and len(line2) > 1 and line2[1] in graph.siblings(line1[1]):
+            people = line1[:0:-1] + line2[1:]
+            links = (
+                [LinkType.PARENT] * (len(line1) - 2)
+                + [LinkType.SIBLING]
+                + [LinkType.CHILD] * (len(line2) - 2)
+            )
+        else:
+            people = line1[::-1] + line2[1:]
+            links = [LinkType.PARENT] * (len(line1) - 1) + [LinkType.CHILD] * (
+                len(line2) - 1
+            )
+        parsed = _parse_blood(calc, graph, people, links)
+        assert parsed is not None  # the chain has the shape of a blood path
+        _, _, rel_a, rel_b = parsed
+        only_birth = calc.only_birth(rel_a) and calc.only_birth(rel_b)
+        if best is None or (only_birth and not best[0]):
+            best = (only_birth, ancestor, people, links)
+    assert best is not None
+    _, ancestor, people, links = best
+    label = _label(calc, db_handle, graph, people, links) or ""
+    return label, up1[ancestor], up2[ancestor]
 
 
 def get_importers(extension: str | None = None):
