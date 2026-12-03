@@ -65,7 +65,7 @@ from gramps.gen.lib import (
 from gramps.gen.lib.json_utils import object_to_dict, object_to_string, remove_object
 from gramps.gen.lib.primaryobj import BasicPrimaryObject as GrampsObject
 from gramps.gen.plug import BasePluginManager
-from gramps.gen.relationship import RelationshipCalculator, get_relationship_calculator
+from gramps.gen.relationship import get_relationship_calculator
 from gramps.gen.soundex import soundex
 from gramps.gen.types import FamilyHandle, PersonHandle
 from gramps.gen.utils.db import (
@@ -2056,6 +2056,25 @@ def _parents(
     ]
 
 
+def _in_family_of(
+    graph: FamilyLinkGraph,
+    ancestor: _Ancestor,
+    child1: PersonHandle,
+    child2: PersonHandle,
+) -> bool:
+    """Return True if two children share a parent family in which the ancestor
+    is a parent, or which the ancestor stands in for.
+
+    Reads the private data of `FamilyLinkGraph`, like `_parents`.
+    """
+    graph.read([child1])
+    for family, _, _ in graph._parent_families.get(child1, []):
+        father, mother, children = graph._families[family]
+        if child2 in children and ancestor in (family, father, mother):
+            return True
+    return False
+
+
 class _Ancestry:
     """A person's ancestors, by the generations up to them.
 
@@ -2203,18 +2222,22 @@ def get_one_relationship(
     if not nearest:
         return "", -1, -1
 
-    # Like Gramps: the fewest generations in all, then birth over step or
-    # adoptive. Both parents of a couple usually tie and give the same result.
     best = None
     for ancestor in nearest:
         line1 = ancestry1.line_down(ancestor)
         line2 = ancestry2.line_down(ancestor)
         # The chain from person1 up and down to person2, in the shape of a
         # blood path from find_connections. When the two lines leave the
-        # ancestor through children of the same family, a sibling step
-        # replaces the ancestor, so that the relationship is through that
-        # family (full siblings, first cousins, ...) rather than one parent.
-        if len(line1) > 1 and len(line2) > 1 and line2[1] in graph.siblings(line1[1]):
+        # ancestor through children of one of the ancestor's families, a
+        # sibling step replaces the ancestor, so that the relationship is
+        # through that family (full siblings, first cousins, ...) rather than
+        # one parent.
+        through_family = (
+            len(line1) > 1
+            and len(line2) > 1
+            and _in_family_of(graph, ancestor, line1[1], line2[1])
+        )
+        if through_family:
             people = line1[:0:-1] + line2[1:]
             links = (
                 [LinkType.PARENT] * (len(line1) - 2)
@@ -2226,18 +2249,34 @@ def get_one_relationship(
             links = [LinkType.PARENT] * (len(line1) - 1) + [LinkType.CHILD] * (
                 len(line2) - 1
             )
-        # a family standing in for parents is always replaced by a sibling step
-        assert all(person in graph for person in people)
+        # A family standing in for parents is replaced by a sibling step, and
+        # the chain has the shape of a blood path, so neither check should
+        # fail; if unexpected data makes one fail, skip the ancestor.
+        if not all(person in graph for person in people):
+            continue
         parsed = _parse_blood(calc, graph, people, links)
-        assert parsed is not None  # the chain has the shape of a blood path
-        _, _, rel_a, rel_b = parsed
-        only_birth = calc.only_birth(rel_a) and calc.only_birth(rel_b)
-        if best is None or (only_birth and not best[0]):
-            best = (only_birth, ancestor, people, links)
-    assert best is not None
-    _, ancestor, people, links = best
+        if parsed is None:
+            continue
+        generations1, generations2, rel_a, rel_b = parsed
+        # Like Gramps, among ancestors tied on the fewest generations prefer
+        # a direct line, then birth over step or adoptive, then a couple over
+        # one parent (first cousin over half first cousin). Gramps' remaining
+        # order depends on its search, so prefer the more even split, then
+        # fewer generations on person1's side, rather than handle order.
+        key = (
+            generations1 > 0 and generations2 > 0,
+            not (calc.only_birth(rel_a) and calc.only_birth(rel_b)),
+            not through_family,
+            max(generations1, generations2),
+            generations1,
+        )
+        if best is None or key < best[0]:
+            best = (key, people, links, generations1, generations2)
+    if best is None:
+        return "", -1, -1
+    _, people, links, generations1, generations2 = best
     label = _label(calc, db_handle, graph, people, links) or ""
-    return label, ancestry1.generations[ancestor], ancestry2.generations[ancestor]
+    return label, generations1, generations2
 
 
 def get_importers(extension: str | None = None):

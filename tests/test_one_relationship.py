@@ -197,3 +197,128 @@ class OneRelationshipTest(unittest.TestCase):
                 self.assertEqual(rel, tuple(self._gramps(name1, name2, depth=6)))
         # the family counts as a generation, as in Gramps
         self.assertEqual(self._get("n1", "n2", depth=2), ("", -1, -1))
+
+
+def _build(
+    people: list[tuple[str, int]],
+    families: list[tuple[str | None, str | None, list[str], set[str]]],
+) -> tuple[Any, dict[str, Person]]:
+    """Return a database with the people and the families as (father,
+    mother, children, adopted children), and the people by name."""
+    db = make_database("sqlite")
+    db.load(":memory:")
+    handles = {}
+    with DbTxn("Create tree", db) as trans:
+        for name, gender in people:
+            person = Person()
+            person.set_gender(gender)
+            handles[name] = db.add_person(person, trans)
+        for father, mother, children, adopted in families:
+            family = Family()
+            family.set_relationship(FamilyRelType.MARRIED)
+            if father:
+                family.set_father_handle(handles[father])
+            if mother:
+                family.set_mother_handle(handles[mother])
+            for child in children:
+                ref = ChildRef()
+                ref.set_reference_handle(handles[child])
+                if child in adopted:
+                    ref.set_mother_relation(ChildRefType.ADOPTED)
+                    ref.set_father_relation(ChildRefType.ADOPTED)
+                family.add_child_ref(ref)
+            family_handle = db.add_family(family, trans)
+            for parent in (father, mother):
+                if parent:
+                    person = db.get_person_from_handle(handles[parent])
+                    person.add_family_handle(family_handle)
+                    db.commit_person(person, trans)
+            for child in children:
+                person = db.get_person_from_handle(handles[child])
+                person.add_parent_family_handle(family_handle)
+                db.commit_person(person, trans)
+    return db, {name: db.get_person_from_handle(h) for name, h in handles.items()}
+
+
+class TiedAncestorsTest(unittest.TestCase):
+    """Test choosing between nearest common ancestors with the same number
+    of generations in all, and the family a sibling step goes through."""
+
+    def _check(self, db, people, name1, name2, expected, gramps=True):
+        rel = get_one_relationship(db, people[name1], people[name2], 6)
+        self.assertEqual(rel, expected)
+        if gramps:
+            calc = get_relationship_calculator(reinit=True)
+            calc.set_depth(6)
+            self.assertEqual(
+                rel,
+                tuple(
+                    calc.get_one_relationship(
+                        db, people[name1], people[name2], extra_info=True
+                    )
+                ),
+            )
+
+    def test_couple_over_one_parent(self):
+        """Through a couple at (2, 2) rather than one parent at (1, 3)."""
+        # "a" is p1's father and p2's great-grandfather through another
+        # partner; the couple "b" + "bw" are grandparents of both
+        people = [("a", M), ("aw", F), ("p1", M), ("mo", F), ("b", M), ("bw", F)]
+        people += [("x", M), ("xw", F), ("y", F), ("z", M), ("p2", M)]
+        db, people_by_name = _build(
+            people,
+            [
+                ("a", "mo", ["p1"], set()),
+                ("a", "aw", ["x"], set()),
+                ("x", "xw", ["y"], set()),
+                ("b", "bw", ["mo", "z"], set()),
+                ("z", "y", ["p2"], set()),
+            ],
+        )
+        self._check(db, people_by_name, "p1", "p2", ("first cousin", 2, 2))
+        self._check(db, people_by_name, "p2", "p1", ("first cousin", 2, 2))
+        db.close()
+
+    def test_even_split(self):
+        """Between two couples, the more even split in both directions.
+
+        Gramps' choice here depends on the direction, so only one direction
+        is compared with it.
+        """
+        people = [("a", M), ("aw", F), ("p1", M), ("pf", M), ("mo", F)]
+        people += [("b", M), ("bw", F), ("x", M), ("xw", F), ("y", F)]
+        people += [("z", M), ("p2", M)]
+        db, people_by_name = _build(
+            people,
+            [
+                ("a", "aw", ["p1", "x"], set()),
+                ("pf", "mo", ["p1"], set()),
+                ("x", "xw", ["y"], set()),
+                ("b", "bw", ["mo", "z"], set()),
+                ("z", "y", ["p2"], set()),
+            ],
+        )
+        self._check(db, people_by_name, "p1", "p2", ("first cousin", 2, 2))
+        self._check(
+            db, people_by_name, "p2", "p1", ("first cousin", 2, 2), gramps=False
+        )
+        db.close()
+
+    def test_sibling_step_through_ancestors_family(self):
+        """Half siblings through "a" who were both adopted by another couple
+        are related through "a", by birth, not through the adoptive family."""
+        people = [("a", M), ("b", F), ("c", F), ("g", M), ("h", F), ("c1", M)]
+        people += [("c2", F), ("k1", M), ("k2", F), ("w1", F), ("h2", M)]
+        db, people_by_name = _build(
+            people,
+            [
+                ("a", "b", ["c1"], set()),
+                ("a", "c", ["c2"], set()),
+                ("g", "h", ["c1", "c2"], {"c1", "c2"}),
+                ("c1", "w1", ["k1"], set()),
+                ("h2", "c2", ["k2"], set()),
+            ],
+        )
+        self._check(db, people_by_name, "k1", "k2", ("first cousin", 2, 2))
+        self._check(db, people_by_name, "k1", "c2", ("aunt", 2, 1))
+        db.close()
