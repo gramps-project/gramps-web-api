@@ -851,7 +851,7 @@ register_endpt(HolidaysResource, "/holidays/", "holidays", tags=["Holidays"])
 # Metadata
 register_endpt(MetadataResource, "/metadata/", "metadata", tags=["Metadata"])
 register_endpt(
-    DateFormatsResource, "/date-formats/", "date_formats", tags=["Metadata"]
+    DateFormatsResource, "/date-formats/", "date_formats", tags=["Date Formats"]
 )
 register_endpt(
     MetadataResearcherResource,

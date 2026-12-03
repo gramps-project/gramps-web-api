@@ -71,10 +71,11 @@ class DateFormatsQueryArgs(Schema):
 
 
 class DateFormatOptionSchema(_Base):
-    """A date format index and its locale-specific label."""
+    """A date format number, locale-specific name, and example."""
 
-    format = fields.Int(metadata={"description": "Date format index."})
-    label = fields.Str(metadata={"description": "Locale-specific format label."})
+    number = fields.Int(metadata={"description": "Date format number."})
+    name = fields.Str(metadata={"description": "Locale-specific format name."})
+    example = fields.Str(metadata={"description": "Example date in this format."})
 
 
 class DateFormatsSchema(_Base):
@@ -85,7 +86,7 @@ class DateFormatsSchema(_Base):
     )
     formats = fields.List(
         fields.Nested(DateFormatOptionSchema),
-        metadata={"description": "Date format options in index order."},
+        metadata={"description": "Date format options in number order."},
     )
 
 
@@ -2585,11 +2586,6 @@ class ServerSchema(_Base):
         metadata={
             "description": "Whether a task queue is available, so that long-running"
             " operations return a task rather than a result."
-        },
-    )
-    date_formats = fields.Bool(
-        metadata={
-            "description": "Whether locale-specific date format options can be queried."
         },
     )
     ocr = fields.Bool(
