@@ -22,13 +22,14 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.capabilities import ProcessHistory
+from pydantic_ai.capabilities import AbstractCapability, ProcessHistory
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
+    ModelResponse,
     SystemPromptPart,
     ToolReturnPart,
     UserPromptPart,
@@ -38,6 +39,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers import infer_provider_class
 from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.settings import ModelSettings
 
 from .deps import AgentDeps
 from .docs import DOCS_PROMPT, get_documentation
@@ -159,6 +161,68 @@ def _drop_old_turns(
     return [replace(first, parts=[*system_parts, *first.parts]), *messages[start + 1 :]]
 
 
+WRAP_UP_INSTRUCTIONS = """You have reached the limit of lookups for this \
+question and can no longer call tools. Answer now, using only what you have \
+already found. If that is not enough for a full answer, say briefly what you \
+could not check, so the user can ask a narrower follow-up question."""
+
+# rough number of characters per token, to estimate the size of a request
+CHARS_PER_TOKEN = 4
+
+
+def _next_request_tokens(messages: list[ModelMessage]) -> int | None:
+    """Rough token count of the next model request.
+
+    It re-sends the previous request and response, plus the tool results
+    since. None before the first response, as there is nothing to go by.
+    """
+    for i in range(len(messages) - 1, -1, -1):
+        msg = messages[i]
+        if isinstance(msg, ModelResponse):
+            new_chars = sum(_part_chars(p) for m in messages[i + 1 :] for p in m.parts)
+            return msg.usage.total_tokens + new_chars // CHARS_PER_TOKEN
+    return None
+
+
+def _must_wrap_up(ctx: RunContext[AgentDeps]) -> bool:
+    """Whether the next request has to be the final answer.
+
+    Exceeding a usage limit aborts the run and discards everything found so
+    far, so the model has to answer while there is room for one more request.
+    """
+    deps = ctx.deps
+    if deps.max_requests is not None and ctx.usage.requests >= deps.max_requests - 1:
+        return True
+    if deps.max_tokens is not None:
+        estimate = _next_request_tokens(ctx.messages)
+        # room for this request and an answer after it, which is even larger,
+        # as the token limit is also checked after a response
+        if estimate is not None and ctx.usage.total_tokens + 2 * estimate > (
+            deps.max_tokens
+        ):
+            return True
+    return False
+
+
+@dataclass
+class WrapUp(AbstractCapability[AgentDeps]):
+    """Make the model answer, without tools, before the usage limits abort it."""
+
+    def get_instructions(self):
+        return lambda ctx: WRAP_UP_INSTRUCTIONS if _must_wrap_up(ctx) else None
+
+    def get_model_settings(self):
+        # providers keep the tool definitions with "none", so the tool calls
+        # in the history stay valid
+        return lambda ctx: (
+            ModelSettings(tool_choice="none") if _must_wrap_up(ctx) else ModelSettings()
+        )
+
+    @classmethod
+    def get_serialization_name(cls) -> str | None:
+        return None  # only used in code, not in agent specs
+
+
 SEARCH_STRATEGY_FULLTEXT = """search_genealogy_database matches exact names or
 phrases literally; search for the specific words you expect in the records."""
 
@@ -196,7 +260,7 @@ The filter tools take a `query`, a Python-like expression on the fields of the o
 
 MULTI-STEP LOOKUPS
 
-Call get_person, get_family, get_event, get_place, or get_note when you need details not in your current results. The links in tool results encode the object type in their path: `/person/ID` → get_person, `/family/ID` → get_family, `/event/ID` → get_event, `/place/ID` → get_place, `/note/ID` → get_note. Always use the matching tool for the link you are following. Records only show the beginning of their notes; call get_note when a note may contain the answer.
+Call get_person, get_family, get_event, get_place, or get_note when you need details not in your current results. The links in tool results encode the object type in their path: `/person/ID` → get_person, `/family/ID` → get_family, `/event/ID` → get_event, `/place/ID` → get_place, `/note/ID` → get_note. Always use the matching tool for the link you are following. Records only show the beginning of their notes; call get_note when a note may contain the answer. The number of lookups per question is limited: when you need several records that do not depend on each other, request them all in the same step.
 
 
 RELATIONSHIP QUERIES
@@ -297,7 +361,7 @@ def create_agent(
         model,
         deps_type=AgentDeps,
         system_prompt=system_prompt,
-        capabilities=[ProcessHistory(_compact_history)],
+        capabilities=[ProcessHistory(_compact_history), WrapUp()],
     )
     agent.tool(get_current_date)
     agent.tool(search_genealogy_database)

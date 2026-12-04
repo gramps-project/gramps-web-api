@@ -56,3 +56,6 @@ class AgentDeps:
     docs_url: str | None = field(default=None)
     # name and version of the app the user chats in, as sent by it
     client: str | None = field(default=None)
+    # usage limits of the run; the agent answers before reaching them
+    max_requests: int | None = field(default=None)
+    max_tokens: int | None = field(default=None)

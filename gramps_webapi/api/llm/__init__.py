@@ -244,6 +244,8 @@ def answer_with_agent(
         proposal=proposal,
         docs_url=docs_url,
         client=clean_client(client),
+        max_requests=max_requests,
+        max_tokens=max_tokens,
     )
 
     message_history: list[ModelRequest | ModelResponse] = []
@@ -303,9 +305,13 @@ def answer_with_agent(
             )
         return result
     except UsageLimitExceeded as e:
+        # only if the model ignored the request to wrap up, or a request was
+        # much larger than estimated; see LLM_MAX_REQUESTS and LLM_MAX_TOKENS
         logger.warning("Agent usage limit exceeded: %s", e)
         abort_with_message(
-            429, "The AI agent exceeded its usage limits for this request."
+            429,
+            "The question needed more lookups than the AI assistant may make "
+            "for one question. Please try a narrower question.",
         )
     except ModelHTTPError as e:
         logger.error("Model provider returned an error: %s", e)
