@@ -39,7 +39,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from flask import current_app
 from gramps.gen.const import ENV
 from gramps.gen.db.base import DbReadBase
 from gramps.gen.db.generic import DbGeneric
@@ -55,7 +54,7 @@ from ..auth import (
     set_tree_config,
 )
 from ..auth.const import PERMISSIONS, ROLE_OWNER
-from ..const import GRAMPS_OBJECT_PLURAL, TREE_CONFIG_MAX_BYTES, TREE_MULTI, VERSION
+from ..const import GRAMPS_OBJECT_PLURAL, TREE_CONFIG_MAX_BYTES, VERSION
 from .export import ExportOptions
 from .media import MediaHandlerBase
 from .snapshot import consistent_read
@@ -192,10 +191,7 @@ def _media_entry(obj: Media) -> dict[str, Any]:
 
 def _get_users(tree: str) -> list[dict[str, Any]]:
     """Return the tree's users without IDs or credentials."""
-    # in a single-tree setup, users may have no tree ID; in a multi-tree setup,
-    # users without a tree are site admins, who don't belong to the tree
-    is_single = current_app.config["TREE"] != TREE_MULTI
-    users = get_all_user_details(tree=tree, include_treeless=is_single)
+    users = get_all_user_details(tree=tree)
     return [
         {
             "name": user["name"],

@@ -65,9 +65,9 @@ from .auth import user_db
 from .auth.oidc import init_oidc
 from .config import DefaultConfig, JWTConfig
 from .const import API_PREFIX, ENV_CONFIG_FILE, TREE_MULTI, VERSION
-from .dbmanager import WebDbManager
 from .future_gramps import apply_patches as apply_future_gramps_patches
 from .sentry import init_sentry
+from .single_tree import init_single_tree
 from .util import pin_postgres_driver, set_gramps_resources_env
 from .util.celery import create_celery
 
@@ -151,21 +151,9 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
         app.logger.info("Sentry error reporting enabled.")
 
     tree_backend = None
-    if app.config["TREE"] != TREE_MULTI:
-        if app.config.get("TREE_ID"):
-            # TREE_ID takes precedence: identify tree by dirname, never by name
-            dbmgr = WebDbManager(
-                dirname=app.config["TREE_ID"],
-                create_if_missing=False,
-                ignore_lock=app.config["IGNORE_DB_LOCK"],
-            )
-        else:
-            # legacy: identify tree by display name
-            dbmgr = WebDbManager(
-                name=app.config["TREE"],
-                create_if_missing=True,
-                ignore_lock=app.config["IGNORE_DB_LOCK"],
-            )
+    # resolve the single-tree setup's tree ID once; None in multi-tree setups
+    dbmgr = init_single_tree(app)
+    if dbmgr is not None:
         tree_backend = get_dbid_from_path(dbmgr.path)
 
     for deprecation in check_deprecations(app.config, tree_backend=tree_backend):

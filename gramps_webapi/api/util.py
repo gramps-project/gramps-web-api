@@ -65,13 +65,9 @@ from werkzeug.security import safe_join
 
 from ..auth import config_get, get_tree, get_tree_usage, set_tree_usage
 from ..auth.const import PERM_VIEW_PRIVATE
-from ..const import (
-    DB_CONFIG_ALLOWED_KEYS,
-    LOCALE_MAP,
-    PRIMARY_GRAMPS_OBJECTS,
-    TREE_MULTI,
-)
+from ..const import DB_CONFIG_ALLOWED_KEYS, LOCALE_MAP, PRIMARY_GRAMPS_OBJECTS
 from ..dbmanager import WebDbManager
+from ..single_tree import get_single_tree_id
 from ..util.task_state import progress_reporter
 from .access import AccessPolicy, RestrictedDb
 from .auth import has_permissions
@@ -586,23 +582,9 @@ def get_tree_id_or_none(guid: str) -> str | None:
     Returns None if multi-tree support is enabled and the user has no tree ID.
     This is a legitimate state for site admins, who are not tied to a tree.
     """
-    tree_id = get_tree(guid)
-    if not tree_id:
-        if current_app.config["TREE"] == TREE_MULTI:
-            # multi-tree support enabled but user has no tree ID
-            return None
-        # needed for backwards compatibility: single-tree mode but user without tree ID
-        if current_app.config.get("TREE_ID"):
-            # TREE_ID is set: use dirname directly, never look up by name
-            tree_id = current_app.config["TREE_ID"]
-        else:
-            dbmgr = WebDbManager(
-                name=current_app.config["TREE"],
-                create_if_missing=False,
-                ignore_lock=current_app.config["IGNORE_DB_LOCK"],
-            )
-            tree_id = dbmgr.dirname
-    return tree_id
+    # in a single-tree setup, a user without a tree belongs to the configured
+    # tree; in a multi-tree setup, get_single_tree_id() is None
+    return get_tree(guid) or get_single_tree_id()
 
 
 def get_tree_id(guid: str) -> str:
