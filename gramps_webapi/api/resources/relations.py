@@ -125,12 +125,9 @@ class RelationResource(ProtectedResource, GrampsJSONEncoder):
     @request_cache_decorator
     def get(self, args: Dict, handle1: Handle, handle2: Handle) -> Response:
         """Get the most direct relationship between two people."""
-        db_handle = CachePeopleFamiliesProxy(get_db_handle())
+        db_handle = get_db_handle()
         person1 = _get_person_or_404(db_handle, handle1)
         person2 = _get_person_or_404(db_handle, handle2)
-
-        db_handle.cache_people()
-        db_handle.cache_families()
 
         locale = get_locale_for_language(args["locale"], default=True)
         data = get_one_relationship(
