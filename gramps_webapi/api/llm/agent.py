@@ -40,6 +40,7 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from .deps import AgentDeps
+from .docs import DOCS_PROMPT, get_documentation
 from .propose import (
     WRITE_PROPOSALS_PROMPT,
     propose_change,
@@ -245,6 +246,7 @@ def create_agent(
     base_url: str | None = None,
     system_prompt_override: str | None = None,
     allow_write_proposals: bool = False,
+    allow_docs: bool = False,
 ) -> Agent[AgentDeps, str]:
     """Create a Pydantic AI agent with the specified model.
 
@@ -260,6 +262,8 @@ def create_agent(
         system_prompt_override: Optional override for the system prompt
         allow_write_proposals: Whether to add the tools that propose changes,
             and their instructions to the system prompt
+        allow_docs: Whether to add the tool that reads the documentation,
+            and its instructions to the system prompt
 
     Returns:
         A configured Pydantic AI agent
@@ -286,6 +290,8 @@ def create_agent(
     )
     if allow_write_proposals:
         system_prompt += WRITE_PROPOSALS_PROMPT
+    if allow_docs:
+        system_prompt += DOCS_PROMPT
 
     agent = Agent(
         model,
@@ -303,6 +309,8 @@ def create_agent(
     agent.tool(filter_people)
     agent.tool(filter_events)
     agent.tool(filter_families)
+    if allow_docs:
+        agent.tool(get_documentation)
     if allow_write_proposals:
         # invalid arguments are returned to the model, which may need a few
         # attempts to get the format right

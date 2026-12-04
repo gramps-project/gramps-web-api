@@ -52,3 +52,7 @@ class AgentDeps:
     progress_callback: Callable[[str, str], None] | None = field(default=None)
     # None unless the agent may propose changes
     proposal: Proposal | None = field(default=None)
+    # URL of the llms.txt index of the documentation; None if disabled
+    docs_url: str | None = field(default=None)
+    # name and version of the app the user chats in, as sent by it
+    client: str | None = field(default=None)

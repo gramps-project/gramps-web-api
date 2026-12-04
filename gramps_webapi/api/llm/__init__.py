@@ -35,6 +35,7 @@ from pydantic_ai.usage import UsageLimits
 from ..util import abort_with_message, close_db, get_db_outside_request, get_logger
 from .agent import create_agent
 from .deps import AgentDeps, Proposal
+from .docs import clean_client
 from .images import image_parts, strip_images
 
 # e.g. https://www.example.com, followed by the path of a link
@@ -173,6 +174,7 @@ def answer_with_agent(
     proposal: Proposal | None = None,
     images: list[str] | None = None,
     previous_proposal: str | None = None,
+    client: str | None = None,
 ):
     """Answer a prompt using Pydantic AI agent.
 
@@ -194,6 +196,8 @@ def answer_with_agent(
             was applied and the previous answer had a proposal. The frontend
             strips tool calls from the history, so the model can't tell
             otherwise.
+        client: Name and version of the app the user chats in, from its
+            Gramps-Client header, e.g. "Gramps Web/26.11.0".
 
     Returns:
         AgentRunResult containing the response and metadata
@@ -209,6 +213,7 @@ def answer_with_agent(
     max_requests = config.get("LLM_MAX_REQUESTS", 15)
     max_tokens = config.get("LLM_MAX_TOKENS", 200_000)
     max_output_tokens = config.get("LLM_MAX_OUTPUT_TOKENS")
+    docs_url = config.get("LLM_DOCS_URL") or None
     if not config.get("LLM_ALLOW_WRITE_PROPOSALS"):
         proposal = None
 
@@ -222,6 +227,7 @@ def answer_with_agent(
             base_url=base_url,
             system_prompt_override=system_prompt_override,
             allow_write_proposals=proposal is not None,
+            allow_docs=docs_url is not None,
         )
     except (UserError, ValueError, ImportError, OpenAIError) as e:
         # e.g. unknown provider prefix, missing provider API key/base URL
@@ -236,6 +242,8 @@ def answer_with_agent(
         user_id=user_id,
         progress_callback=progress_callback,
         proposal=proposal,
+        docs_url=docs_url,
+        client=clean_client(client),
     )
 
     message_history: list[ModelRequest | ModelResponse] = []

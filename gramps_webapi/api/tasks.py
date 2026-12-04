@@ -1175,6 +1175,7 @@ def process_chat(
     allow_write_proposals: bool = False,
     images: list[str] | None = None,
     previous_proposal: str | None = None,
+    client: str | None = None,
 ) -> dict[str, Any]:
     """Process a chat query with the AI agent.
 
@@ -1183,7 +1184,9 @@ def process_chat(
     returned by `normalize_image`; they are not kept in the returned history.
     `previous_proposal` is "applied" if the user applied changes proposed in
     any earlier answer since the last prompt, and "not_applied" if nothing
-    was applied and the previous answer had a proposal.
+    was applied and the previous answer had a proposal. `client` is the
+    name and version of the app the user chats in, from its Gramps-Client
+    header.
     """
     # import here to avoid error if AI dependencies are not installed
     from pydantic_ai import ModelMessagesTypeAdapter
@@ -1219,6 +1222,7 @@ def process_chat(
         proposal=proposal,
         images=images,
         previous_proposal=previous_proposal,
+        client=client,
     )
     # charged here rather than by the endpoint, so a chat run on the task
     # queue is charged too; each image is sent with every model request of

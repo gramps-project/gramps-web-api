@@ -406,3 +406,41 @@ class TestChat(unittest.TestCase):
         )
         assert rv.status_code == 200
         assert "did not apply" in seen[0]
+
+    @patch("gramps_webapi.api.llm.create_agent")
+    def test_chat_client_header(self, mock_create_agent):
+        """The Gramps-Client header is passed to the agent."""
+        from pydantic_ai import RunUsage
+
+        mock_agent = MagicMock()
+        mock_create_agent.return_value = mock_agent
+        mock_result = MagicMock()
+        mock_result.response.text = "Done"
+        mock_result.usage = RunUsage()
+        mock_result.all_messages.return_value = []
+        mock_agent.run_sync.return_value = mock_result
+        header = fetch_header(self.client, empty_db=True)
+        rv = self.client.get("/api/trees/", headers=header)
+        tree_id = rv.json[0]["id"]
+        rv = self.client.put(
+            f"/api/trees/{tree_id}", json={"min_role_ai": ROLE_OWNER}, headers=header
+        )
+        assert rv.status_code == 200
+        clear_token_cache()
+        header = fetch_header(self.client, empty_db=True)
+
+        rv = self.client.post(
+            TEST_URL,
+            json={"query": "How do I merge people?"},
+            headers={**header, "Gramps-Client": "Gramps Web/26.11.0"},
+        )
+        assert rv.status_code == 200
+        deps = mock_agent.run_sync.call_args.kwargs["deps"]
+        assert deps.client == "Gramps Web/26.11.0"
+        assert mock_create_agent.call_args.kwargs["allow_docs"] is True
+
+        rv = self.client.post(
+            TEST_URL, json={"query": "How do I merge people?"}, headers=header
+        )
+        assert rv.status_code == 200
+        assert mock_agent.run_sync.call_args.kwargs["deps"].client is None
