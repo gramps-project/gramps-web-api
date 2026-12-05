@@ -55,7 +55,7 @@ from ...auth.oidc import (
 )
 from ...auth.const import PERM_EDIT_OWN_USER
 from ...auth.oidc_helpers import is_local_auth_disabled, is_oidc_enabled
-from ...single_tree import is_single_tree
+from ...single_tree import is_single_tree, resolve_tree_argument
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
 from ..cache import persistent_cache
@@ -161,13 +161,12 @@ def _validate_tree_id(tree_id: str | None) -> str | None:
     if not tree_id:
         return None
     if is_single_tree():
-        # In a single-tree setup TREE holds the tree *name*, not the tree ID.
-        # Accept it so that a client may pass it, but never propagate it: the
-        # `users.tree` column holds tree IDs, and get_tree_id_or_none() already
-        # resolves the single configured tree when the column is empty. Passing
-        # the name on would store it verbatim and every later lookup would try
-        # to open a tree by that name as if it were an ID.
-        if tree_id != current_app.config["TREE"]:
+        # Accept the configured tree by ID or name, but never propagate it:
+        # users of the configured tree are stored without a tree, like those
+        # who register without the argument, see gramps_webapi.single_tree.
+        try:
+            resolve_tree_argument(tree_id)
+        except ValueError:
             abort_with_message(422, "Not allowed in single-tree setup")
         return None
     if not tree_exists(tree_id):

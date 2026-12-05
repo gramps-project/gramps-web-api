@@ -21,7 +21,7 @@
 
 from typing import Any, Iterable
 
-from flask import abort, current_app
+from flask import abort
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -53,7 +53,7 @@ from ...auth.const import (
     SCOPE_CREATE_ADMIN,
     SCOPE_CREATE_OWNER,
 )
-from ...single_tree import is_single_tree
+from ...single_tree import resolve_tree_argument
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
 from ..util import abort_with_message, get_tree_id_or_none, tree_exists
@@ -304,8 +304,12 @@ class TokenCreateOwnerResource(Resource):
     def post(self, args):
         """Get a token."""
         tree = args.get("tree")
-        if tree and is_single_tree() and tree != current_app.config["TREE"]:
-            abort_with_message(403, "Not allowed in single-tree setup")
+        if tree:
+            # the token must carry the tree ID, even if the client named the tree
+            try:
+                tree = resolve_tree_argument(tree)
+            except ValueError:
+                abort_with_message(403, "Not allowed in single-tree setup")
         if tree and not tree_exists(tree):
             abort(404)
         if get_all_user_details(

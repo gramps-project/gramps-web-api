@@ -69,7 +69,7 @@ from ...auth.const import (
     SCOPE_CREATE_OWNER,
     SCOPE_RESET_PW,
 )
-from ...single_tree import is_single_tree
+from ...single_tree import is_single_tree, resolve_tree_argument
 from ..auth import has_permissions, require_permissions
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
@@ -598,6 +598,12 @@ def is_registration_disabled(tree: Optional[str]) -> bool:
     # without local authentication, a registered user could never log in
     if is_local_auth_disabled():
         return True
+    if tree:
+        try:
+            tree = resolve_tree_argument(tree)
+        except ValueError:
+            # a tree nobody can register for, reported like a disabled one
+            return True
     # check if there are tree owners or, in a single-tree setup,
     # tree admins
     if not is_single_tree():
@@ -654,21 +660,25 @@ class UserRegisterResource(Resource):
         if not args.get("tree") and not is_single_tree():
             # if multi-tree is enabled, tree is required
             abort_with_message(422, "tree is required")
-        if (
-            "tree" in args
-            and is_single_tree()
-            and args["tree"] != current_app.config["TREE"]
-        ):
-            abort_with_message(422, "Not allowed in single-tree setup")
-        if "tree" in args and not tree_exists(args["tree"]):
-            abort_with_message(422, "Tree does not exist")
+        tree = args.get("tree")
+        if "tree" in args:
+            try:
+                tree = resolve_tree_argument(args["tree"])
+            except ValueError:
+                abort_with_message(422, "Not allowed in single-tree setup")
+            if not tree_exists(tree):
+                abort_with_message(422, "Tree does not exist")
+        if is_single_tree():
+            # registered users of the configured tree are stored without a
+            # tree, as without the argument, see gramps_webapi.single_tree
+            tree = None
         try:
             add_user(
                 name=user_name,
                 password=args["password"],
                 email=args["email"],
                 fullname=args["full_name"],
-                tree=args.get("tree"),
+                tree=tree,
                 role=ROLE_UNCONFIRMED,
             )
         except ValueError as exc:
@@ -725,14 +735,14 @@ class UserCreateOwnerResource(LimitedScopeProtectedResource):
             abort(404)
         abort_if_local_auth_disabled()
         claims = get_jwt()
-        if "tree" in args and not tree_exists(args["tree"]):
-            abort_with_message(422, "Tree does not exist")
-        if (
-            "tree" in args
-            and is_single_tree()
-            and args["tree"] != current_app.config["TREE"]
-        ):
-            abort_with_message(422, "Not allowed in single-tree setup")
+        tree_arg = args.get("tree")
+        if "tree" in args:
+            try:
+                tree_arg = resolve_tree_argument(args["tree"])
+            except ValueError:
+                abort_with_message(422, "Not allowed in single-tree setup")
+            if not tree_exists(tree_arg):
+                abort_with_message(422, "Tree does not exist")
         if claims[CLAIM_LIMITED_SCOPE] == SCOPE_CREATE_ADMIN:
             if get_number_users() > 0:
                 # there is already a user in the user DB
@@ -742,12 +752,12 @@ class UserCreateOwnerResource(LimitedScopeProtectedResource):
                 password=args["password"],
                 email=args["email"],
                 fullname=args["full_name"],
-                tree=args.get("tree"),
+                tree=tree_arg,
                 role=ROLE_ADMIN,
             )
         elif claims[CLAIM_LIMITED_SCOPE] == SCOPE_CREATE_OWNER:
             tree = claims["tree"]
-            if "tree" in args and args["tree"] != tree:
+            if "tree" in args and tree_arg != tree:
                 abort_with_message(422, "Not allowed for this tree")
             if not tree_exists(tree_id=tree):
                 abort_with_message(422, "Tree does not exist")
