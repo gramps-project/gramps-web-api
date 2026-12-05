@@ -53,7 +53,7 @@ from ...auth.const import (
     SCOPE_CREATE_ADMIN,
     SCOPE_CREATE_OWNER,
 )
-from ...const import TREE_MULTI
+from ...single_tree import is_single_tree
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
 from ..util import abort_with_message, get_tree_id_or_none, tree_exists
@@ -304,11 +304,7 @@ class TokenCreateOwnerResource(Resource):
     def post(self, args):
         """Get a token."""
         tree = args.get("tree")
-        if (
-            tree
-            and current_app.config["TREE"] != TREE_MULTI
-            and tree != current_app.config["TREE"]
-        ):
+        if tree and is_single_tree() and tree != current_app.config["TREE"]:
             abort_with_message(403, "Not allowed in single-tree setup")
         if tree and not tree_exists(tree):
             abort(404)

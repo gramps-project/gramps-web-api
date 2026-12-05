@@ -76,6 +76,14 @@ def get_single_tree_id() -> str | None:
     return current_app.extensions[_EXTENSION_KEY]
 
 
+def is_single_tree() -> bool:
+    """Return whether this is a single-tree deployment.
+
+    Needs an app context.
+    """
+    return get_single_tree_id() is not None
+
+
 def treeless_users_belong_to(tree: str | None) -> bool:
     """Return whether users with an empty tree column are users of `tree`."""
     single_tree_id = get_single_tree_id()

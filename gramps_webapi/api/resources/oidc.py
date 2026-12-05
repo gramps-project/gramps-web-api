@@ -55,7 +55,7 @@ from ...auth.oidc import (
 )
 from ...auth.const import PERM_EDIT_OWN_USER
 from ...auth.oidc_helpers import is_local_auth_disabled, is_oidc_enabled
-from ...const import TREE_MULTI
+from ...single_tree import is_single_tree
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
 from ..cache import persistent_cache
@@ -158,10 +158,9 @@ def _validate_tree_id(tree_id: str | None) -> str | None:
     linked to an account logs into that account's tree. Only creating a new
     account needs one, which create_or_update_oidc_user() enforces.
     """
-    is_multi = current_app.config["TREE"] == TREE_MULTI
     if not tree_id:
         return None
-    if not is_multi:
+    if is_single_tree():
         # In a single-tree setup TREE holds the tree *name*, not the tree ID.
         # Accept it so that a client may pass it, but never propagate it: the
         # `users.tree` column holds tree IDs, and get_tree_id_or_none() already

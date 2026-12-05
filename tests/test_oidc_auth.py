@@ -629,7 +629,10 @@ class TestCreateOrUpdateOidcUser:
         mock_app = MagicMock()
         mock_app.config = {"TREE": "single_tree"}
 
-        with patch("gramps_webapi.auth.oidc.current_app", mock_app):
+        with (
+            patch("gramps_webapi.auth.oidc.current_app", mock_app),
+            patch("gramps_webapi.auth.oidc.is_single_tree", return_value=True),
+        ):
             with patch(
                 "gramps_webapi.auth.oidc.get_role_from_claims",
                 return_value=ROLE_DISABLED,
@@ -687,7 +690,10 @@ class TestCreateOrUpdateOidcUser:
         mock_app = MagicMock()
         mock_app.config = {"TREE": "single_tree"}
 
-        with patch("gramps_webapi.auth.oidc.current_app", mock_app):
+        with (
+            patch("gramps_webapi.auth.oidc.current_app", mock_app),
+            patch("gramps_webapi.auth.oidc.is_single_tree", return_value=True),
+        ):
             with patch(
                 "gramps_webapi.auth.oidc.get_role_from_claims",
                 return_value=ROLE_DISABLED,
@@ -742,7 +748,10 @@ class TestCreateOrUpdateOidcUser:
         mock_app = MagicMock()
         mock_app.config = {"TREE": "single_tree"}
 
-        with patch("gramps_webapi.auth.oidc.current_app", mock_app):
+        with (
+            patch("gramps_webapi.auth.oidc.current_app", mock_app),
+            patch("gramps_webapi.auth.oidc.is_single_tree", return_value=True),
+        ):
             with patch(
                 "gramps_webapi.auth.oidc.get_role_from_claims",
                 return_value=ROLE_DISABLED,
@@ -824,6 +833,7 @@ class TestCreateOrUpdateOidcUser:
 
         with (
             patch("gramps_webapi.auth.oidc.current_app", mock_app),
+            patch("gramps_webapi.auth.oidc.is_single_tree", return_value=False),
             patch("gramps_webapi.auth.oidc.get_role_from_claims", return_value=None),
         ):
             with pytest.raises(ValueError, match="registration link"):

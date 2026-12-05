@@ -64,7 +64,7 @@ from .api.util import close_db, get_tree_from_jwt
 from .auth import user_db
 from .auth.oidc import init_oidc
 from .config import DefaultConfig, JWTConfig
-from .const import API_PREFIX, ENV_CONFIG_FILE, TREE_MULTI, VERSION
+from .const import API_PREFIX, ENV_CONFIG_FILE, VERSION
 from .future_gramps import apply_patches as apply_future_gramps_patches
 from .sentry import init_sentry
 from .single_tree import init_single_tree
@@ -153,6 +153,7 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
     tree_backend = None
     # resolve the single-tree setup's tree ID once; None in multi-tree setups
     dbmgr = init_single_tree(app)
+    is_multi_tree = dbmgr is None
     if dbmgr is not None:
         tree_backend = get_dbid_from_path(dbmgr.path)
 
@@ -163,14 +164,14 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
             deprecation["removed_in"],
         )
 
-    if app.config["TREE"] == TREE_MULTI and not app.config["MEDIA_PREFIX_TREE"]:
+    if is_multi_tree and not app.config["MEDIA_PREFIX_TREE"]:
         warnings.warn(
             "You have enabled multi-tree support, but `MEDIA_PREFIX_TREE` is "
             "set to `False`. This is strongly discouraged as it exposes media "
             "files to users belonging to different trees!"
         )
 
-    if app.config["TREE"] == TREE_MULTI and app.config["NEW_DB_BACKEND"] != "sqlite":
+    if is_multi_tree and app.config["NEW_DB_BACKEND"] != "sqlite":
         # needed in case a new postgres tree is to be created
         gramps_config.set("database.host", app.config["POSTGRES_HOST"])
         gramps_config.set("database.port", str(app.config["POSTGRES_PORT"]))

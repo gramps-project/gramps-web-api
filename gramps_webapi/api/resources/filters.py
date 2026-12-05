@@ -31,7 +31,7 @@ from functools import lru_cache
 from typing import Any, NoReturn
 
 import gramps.gen.filters as filters
-from flask import Response, abort, current_app
+from flask import Response, abort
 from gramps.gen.db import Database
 from gramps.gen.db.base import DbReadBase
 from gramps.gen.errors import FilterError
@@ -64,8 +64,9 @@ from marshmallow import Schema
 from webargs import ValidationError, fields, validate
 
 from ...auth.const import PERM_EDIT_CUSTOM_FILTER
-from ...const import GRAMPS_NAMESPACES, TREE_MULTI
+from ...const import GRAMPS_NAMESPACES
 from ...dbloader import register_plugins
+from ...single_tree import is_single_tree
 from ...types import Handle
 from ..access import RestrictedDb
 from ..blueprint import api_blueprint
@@ -859,7 +860,7 @@ class FiltersResource(ProtectedResource, GrampsJSONEncoder):
     @api_blueprint.arguments(CustomFilterCreateSchema(), location="json")
     def post(self, args: dict[str, Any], namespace: str) -> Response:
         """Create a custom filter."""
-        if current_app.config["TREE"] == TREE_MULTI:
+        if not is_single_tree():
             abort_with_message(
                 405, "Custom filters cannot be edited in a multi-tree setup"
             )
@@ -881,7 +882,7 @@ class FiltersResource(ProtectedResource, GrampsJSONEncoder):
     @api_blueprint.arguments(CustomFilterCreateSchema(), location="json")
     def put(self, args: dict[str, Any], namespace: str) -> Response:
         """Update a custom filter."""
-        if current_app.config["TREE"] == TREE_MULTI:
+        if not is_single_tree():
             abort_with_message(
                 405, "Custom filters cannot be edited in a multi-tree setup"
             )
@@ -934,7 +935,7 @@ class FilterResource(ProtectedResource, GrampsJSONEncoder):
     @api_blueprint.arguments(FilterDeleteQueryArgs, location="query")
     def delete(self, args: dict[str, Any], namespace: str, name: str) -> Response:
         """Delete a custom filter."""
-        if current_app.config["TREE"] == TREE_MULTI:
+        if not is_single_tree():
             abort_with_message(
                 405, "Custom filters cannot be edited in a multi-tree setup"
             )
