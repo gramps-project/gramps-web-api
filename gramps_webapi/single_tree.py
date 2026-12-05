@@ -88,9 +88,10 @@ def resolve_tree_argument(tree: str) -> str:
     """Return the ID of the tree a client's `tree` argument names.
 
     In a single-tree deployment, only the configured tree is accepted, by its
-    ID or by its name, which earlier versions required instead. Raises
-    ValueError for any other tree. In a multi-tree deployment, the argument
-    already is a tree ID and is returned as it is.
+    ID or by the TREE config value, which earlier versions required instead.
+    The tree's current display name is not accepted: it changes when the tree
+    is renamed. Raises ValueError for any other tree. In a multi-tree
+    deployment, the argument already is a tree ID and is returned as it is.
     """
     single_tree_id = get_single_tree_id()
     if single_tree_id is None:
