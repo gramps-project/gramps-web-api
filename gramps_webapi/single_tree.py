@@ -76,6 +76,31 @@ def get_single_tree_id() -> str | None:
     return current_app.extensions[_EXTENSION_KEY]
 
 
+def is_single_tree() -> bool:
+    """Return whether this is a single-tree deployment.
+
+    Needs an app context.
+    """
+    return get_single_tree_id() is not None
+
+
+def resolve_tree_argument(tree: str) -> str:
+    """Return the ID of the tree a client's `tree` argument names.
+
+    In a single-tree deployment, only the configured tree is accepted, by its
+    ID or by the TREE config value, which earlier versions required instead.
+    The tree's current display name is not accepted: it changes when the tree
+    is renamed. Raises ValueError for any other tree. In a multi-tree
+    deployment, the argument already is a tree ID and is returned as it is.
+    """
+    single_tree_id = get_single_tree_id()
+    if single_tree_id is None:
+        return tree
+    if tree in (single_tree_id, current_app.config["TREE"]):
+        return single_tree_id
+    raise ValueError(f"Tree {tree} is not the configured tree")
+
+
 def treeless_users_belong_to(tree: str | None) -> bool:
     """Return whether users with an empty tree column are users of `tree`."""
     single_tree_id = get_single_tree_id()

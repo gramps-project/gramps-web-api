@@ -25,8 +25,10 @@ from unittest.mock import patch
 
 from gramps.cli.clidbman import CLIDbManager
 from gramps.gen.dbstate import DbState
+from werkzeug.exceptions import HTTPException
 
 from gramps_webapi.api.cache import get_user_dict
+from gramps_webapi.api.resources.oidc import _validate_tree_id
 from gramps_webapi.api.util import get_tree_id_or_none
 from gramps_webapi.app import create_app
 from gramps_webapi.auth import (
@@ -47,9 +49,11 @@ from gramps_webapi.const import (
 from gramps_webapi.single_tree import (  # pylint: disable=protected-access
     _EXTENSION_KEY,
     get_single_tree_id,
+    resolve_tree_argument,
     treeless_users_belong_to,
 )
 
+BASE_URL = "/api"
 TREE_NAME = "Test Web API Single Tree"
 
 
@@ -173,3 +177,106 @@ class TestMultiTree(unittest.TestCase):
         with app.app_context():
             self.assertIsNone(get_single_tree_id())
             self.assertFalse(treeless_users_belong_to("any"))
+
+
+class TestSingleTreeTreeArgument(unittest.TestCase):
+    """Endpoints taking a `tree` argument in a single-tree deployment.
+
+    Earlier versions compared the argument with TREE, the tree's name, and then
+    checked that a tree with that ID exists, so no value could pass both.
+    """
+
+    def setUp(self):
+        self.dbman = CLIDbManager(DbState())
+        dbpath, _name = self.dbman.create_new_db_cli(TREE_NAME, dbid="sqlite")
+        self.tree = os.path.basename(dbpath)
+        self.app = _create_app(
+            TEST_EMPTY_GRAMPS_AUTH_CONFIG,
+            {"TREE": TREE_NAME, "TESTING": True, "RATELIMIT_ENABLED": False},
+        )
+        self.client = self.app.test_client()
+        self.ctx = self.app.test_request_context()
+        self.ctx.push()
+        user_db.create_all()
+
+    def tearDown(self):
+        user_db.session.remove()  # pylint: disable=no-member
+        self.ctx.pop()
+        self.dbman.remove_database(TREE_NAME)
+
+    def _create_owner(self, tree):
+        rv = self.client.post(f"{BASE_URL}/token/create_owner/", json={"tree": tree})
+        self.assertEqual(rv.status_code, 201)
+        return self.client.post(
+            f"{BASE_URL}/users/owner/create_owner/",
+            headers={"Authorization": f"Bearer {rv.json['access_token']}"},
+            json={
+                "password": "123",
+                "email": "owner@example.com",
+                "full_name": "Owner",
+                "tree": tree,
+            },
+        )
+
+    def _register(self, tree):
+        with patch("gramps_webapi.api.util.smtplib.SMTP_SSL"):
+            return self.client.post(
+                f"{BASE_URL}/users/new_user/register/",
+                json={
+                    "email": "new@example.com",
+                    "full_name": "New User",
+                    "password": "123",
+                    "tree": tree,
+                },
+            )
+
+    def test_resolve_tree_argument(self):
+        self.assertEqual(resolve_tree_argument(self.tree), self.tree)
+        self.assertEqual(resolve_tree_argument(TREE_NAME), self.tree)
+        with self.assertRaises(ValueError):
+            resolve_tree_argument("other")
+
+    def test_create_owner_by_tree_id(self):
+        self.assertEqual(self._create_owner(self.tree).status_code, 201)
+        details = get_user_details("owner")
+        self.assertEqual(details["role"], ROLE_OWNER)
+        self.assertEqual(details["tree"], self.tree)
+
+    def test_create_owner_by_tree_name(self):
+        self.assertEqual(self._create_owner(TREE_NAME).status_code, 201)
+        # the token carries the tree ID, so that is what gets stored
+        self.assertEqual(get_user_details("owner")["tree"], self.tree)
+
+    def test_create_owner_token_for_other_tree(self):
+        rv = self.client.post(f"{BASE_URL}/token/create_owner/", json={"tree": "other"})
+        self.assertEqual(rv.status_code, 403)
+
+    def test_register(self):
+        add_user(name="owner", password="123", role=ROLE_OWNER, tree=None)
+        for tree in [self.tree, TREE_NAME]:
+            rv = self.client.get(
+                f"{BASE_URL}/register/config/", query_string={"tree": tree}
+            )
+            self.assertTrue(rv.json["enabled"])
+        self.assertEqual(self._register(self.tree).status_code, 201)
+        # like a registration without the argument, the user has no tree
+        self.assertIsNone(get_user_details("new_user")["tree"])
+        self.assertEqual(get_tree_id_or_none(get_guid("new_user")), self.tree)
+
+    def test_register_by_tree_name(self):
+        add_user(name="owner", password="123", role=ROLE_OWNER, tree=None)
+        self.assertEqual(self._register(TREE_NAME).status_code, 201)
+
+    def test_register_for_other_tree(self):
+        add_user(name="owner", password="123", role=ROLE_OWNER, tree=None)
+        rv = self.client.get(
+            f"{BASE_URL}/register/config/", query_string={"tree": "other"}
+        )
+        self.assertFalse(rv.json["enabled"])
+        self.assertEqual(self._register("other").status_code, 405)
+
+    def test_oidc_tree(self):
+        for tree in [self.tree, TREE_NAME]:
+            self.assertIsNone(_validate_tree_id(tree))
+        with self.assertRaises(HTTPException):
+            _validate_tree_id("other")

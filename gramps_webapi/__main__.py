@@ -40,8 +40,8 @@ from .api.util import close_db, get_db_manager, list_trees
 from .app import create_app
 from .auth import add_user, delete_user, fill_tree, get_guid, modify_user, user_db
 from .auth.const import ROLE_ADMIN
-from .const import ENV_CONFIG_FILE, TREE_MULTI
-from .single_tree import get_single_tree_id
+from .const import ENV_CONFIG_FILE
+from .single_tree import get_single_tree_id, is_single_tree
 from .translogger import TransLogger
 from .undodb import migrate as migrate_undodb
 
@@ -194,7 +194,9 @@ def user(ctx):
 def user_add(ctx, name, password, fullname, email, role, tree):
     """Add a user."""
     app = ctx.obj["app"]
-    if not tree and app.config["TREE"] == TREE_MULTI and role < ROLE_ADMIN:
+    with app.app_context():
+        is_single = is_single_tree()
+    if not tree and not is_single and role < ROLE_ADMIN:
         # only admins may be treeless, since a non-admin without a tree
         # could never obtain a token
         raise click.UsageError(

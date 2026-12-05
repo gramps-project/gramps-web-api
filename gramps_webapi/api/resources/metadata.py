@@ -37,7 +37,8 @@ from gramps.gen.utils.grampslocale import INCOMPLETE_TRANSLATIONS
 from marshmallow import RAISE, Schema
 from webargs import fields
 
-from gramps_webapi.const import TREE_MULTI, VERSION
+from gramps_webapi.const import VERSION
+from gramps_webapi.single_tree import is_single_tree
 
 from ...auth import config_get_all
 from ...auth.const import PERM_EDIT_TREE, PERM_VIEW_PRIVATE, PERM_VIEW_SETTINGS
@@ -185,7 +186,7 @@ def _get_server_metadata() -> dict[str, Any]:
     Shared by /metadata/ and /metadata/server/, so the sections have the same
     shape in both.
     """
-    is_multi_tree = current_app.config["TREE"] == TREE_MULTI
+    is_multi_tree = not is_single_tree()
     has_ocr, ocr_languages = _get_ocr_info()
     result: dict[str, Any] = {
         "gramps": {

@@ -27,7 +27,7 @@ from typing import Any
 from authlib.integrations.flask_client import OAuth
 from flask import current_app
 
-from ..const import TREE_MULTI
+from ..single_tree import is_single_tree
 from . import (
     add_user,
     create_oidc_account,
@@ -388,7 +388,7 @@ def create_or_update_oidc_user(
     # In a multi-tree setup a new account must belong to a tree, and only the
     # login request can say which one (e.g. from a tree's registration link).
     # Without it, refuse rather than create an account that belongs to no tree.
-    if not tree_id and current_app.config["TREE"] == TREE_MULTI:
+    if not tree_id and not is_single_tree():
         raise ValueError(
             "No account is linked to this identity. To create a new account,"
             " use the registration link of your family tree."
@@ -441,7 +441,6 @@ def create_or_update_oidc_user(
         from ..api.util import get_tree_id
 
         user_tree_id = get_tree_id(user_guid)
-        is_multi = current_app.config["TREE"] == TREE_MULTI
         run_task(
             send_email_new_user,
             username=final_username,
@@ -450,7 +449,7 @@ def create_or_update_oidc_user(
             email=userinfo.get("email") or "",
             tree=user_tree_id,
             # for single-tree setups, send e-mail also to admins
-            include_admins=not is_multi,
+            include_admins=is_single_tree(),
         )
 
     return user_guid

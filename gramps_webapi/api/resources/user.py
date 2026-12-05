@@ -69,7 +69,7 @@ from ...auth.const import (
     SCOPE_CREATE_OWNER,
     SCOPE_RESET_PW,
 )
-from ...const import TREE_MULTI
+from ...single_tree import is_single_tree, resolve_tree_argument
 from ..auth import has_permissions, require_permissions
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
@@ -291,7 +291,7 @@ class UsersResource(ProtectedResource):
             else:
                 if (
                     not tree
-                    and current_app.config["TREE"] == TREE_MULTI
+                    and not is_single_tree()
                     and user_dict.get("role", 0) < ROLE_ADMIN
                 ):
                     # only admins may be treeless, since a non-admin without
@@ -471,11 +471,7 @@ class UserResource(UserChangeBase):
             require_permissions([PERM_EDIT_USER_TREE])
             if not tree_exists(args["tree"]):
                 abort_with_message(422, "Tree does not exist")
-        if (
-            "role" in args
-            and args["role"] < ROLE_ADMIN
-            and current_app.config["TREE"] == TREE_MULTI
-        ):
+        if "role" in args and args["role"] < ROLE_ADMIN and not is_single_tree():
             # demoting a site admin: only admins may be treeless, since a
             # non-admin without a tree could never obtain a token
             try:
@@ -526,11 +522,7 @@ class UserResource(UserChangeBase):
             if not tree_exists(args["tree"]):
                 abort_with_message(422, "Tree does not exist")
         new_tree = args.get("tree") or tree
-        if (
-            not new_tree
-            and current_app.config["TREE"] == TREE_MULTI
-            and args["role"] < ROLE_ADMIN
-        ):
+        if not new_tree and not is_single_tree() and args["role"] < ROLE_ADMIN:
             # only admins may be treeless, since a non-admin without a tree
             # could never obtain a token
             abort_with_message(422, "Tree is required")
@@ -606,9 +598,15 @@ def is_registration_disabled(tree: Optional[str]) -> bool:
     # without local authentication, a registered user could never log in
     if is_local_auth_disabled():
         return True
+    if tree:
+        try:
+            tree = resolve_tree_argument(tree)
+        except ValueError:
+            # a tree nobody can register for, reported like a disabled one
+            return True
     # check if there are tree owners or, in a single-tree setup,
     # tree admins
-    if current_app.config["TREE"] == TREE_MULTI:
+    if not is_single_tree():
         roles = [ROLE_OWNER]
     else:
         roles = [ROLE_OWNER, ROLE_ADMIN]
@@ -659,24 +657,28 @@ class UserRegisterResource(Resource):
         # returns 405 in every setup. Without a tree, owners of any tree count.
         if is_registration_disabled(tree=args.get("tree")):
             abort_with_message(405, "Registration is disabled")
-        if not args.get("tree") and current_app.config["TREE"] == TREE_MULTI:
+        if not args.get("tree") and not is_single_tree():
             # if multi-tree is enabled, tree is required
             abort_with_message(422, "tree is required")
-        if (
-            "tree" in args
-            and current_app.config["TREE"] != TREE_MULTI
-            and args["tree"] != current_app.config["TREE"]
-        ):
-            abort_with_message(422, "Not allowed in single-tree setup")
-        if "tree" in args and not tree_exists(args["tree"]):
-            abort_with_message(422, "Tree does not exist")
+        tree = args.get("tree")
+        if "tree" in args:
+            try:
+                tree = resolve_tree_argument(args["tree"])
+            except ValueError:
+                abort_with_message(422, "Not allowed in single-tree setup")
+            if not tree_exists(tree):
+                abort_with_message(422, "Tree does not exist")
+        if is_single_tree():
+            # registered users of the configured tree are stored without a
+            # tree, as without the argument, see gramps_webapi.single_tree
+            tree = None
         try:
             add_user(
                 name=user_name,
                 password=args["password"],
                 email=args["email"],
                 fullname=args["full_name"],
-                tree=args.get("tree"),
+                tree=tree,
                 role=ROLE_UNCONFIRMED,
             )
         except ValueError as exc:
@@ -733,14 +735,14 @@ class UserCreateOwnerResource(LimitedScopeProtectedResource):
             abort(404)
         abort_if_local_auth_disabled()
         claims = get_jwt()
-        if "tree" in args and not tree_exists(args["tree"]):
-            abort_with_message(422, "Tree does not exist")
-        if (
-            "tree" in args
-            and current_app.config["TREE"] != TREE_MULTI
-            and args["tree"] != current_app.config["TREE"]
-        ):
-            abort_with_message(422, "Not allowed in single-tree setup")
+        tree_arg = args.get("tree")
+        if "tree" in args:
+            try:
+                tree_arg = resolve_tree_argument(args["tree"])
+            except ValueError:
+                abort_with_message(422, "Not allowed in single-tree setup")
+            if not tree_exists(tree_arg):
+                abort_with_message(422, "Tree does not exist")
         if claims[CLAIM_LIMITED_SCOPE] == SCOPE_CREATE_ADMIN:
             if get_number_users() > 0:
                 # there is already a user in the user DB
@@ -750,12 +752,12 @@ class UserCreateOwnerResource(LimitedScopeProtectedResource):
                 password=args["password"],
                 email=args["email"],
                 fullname=args["full_name"],
-                tree=args.get("tree"),
+                tree=tree_arg,
                 role=ROLE_ADMIN,
             )
         elif claims[CLAIM_LIMITED_SCOPE] == SCOPE_CREATE_OWNER:
             tree = claims["tree"]
-            if "tree" in args and args["tree"] != tree:
+            if "tree" in args and tree_arg != tree:
                 abort_with_message(422, "Not allowed for this tree")
             if not tree_exists(tree_id=tree):
                 abort_with_message(422, "Tree does not exist")
@@ -962,7 +964,6 @@ class UserConfirmEmailResource(LimitedScopeProtectedResource):
             # we cannot use get_tree_from_jwt here since the JWT does not
             # contain the tree ID
             tree = get_tree_id(user_id)
-            is_multi = current_app.config["TREE"] == TREE_MULTI
             run_task(
                 send_email_new_user,
                 username=username,
@@ -970,7 +971,7 @@ class UserConfirmEmailResource(LimitedScopeProtectedResource):
                 email=claims["email"],
                 tree=tree,
                 # for single-tree setups, send e-mail also to admins
-                include_admins=not is_multi,
+                include_admins=is_single_tree(),
             )
         title = _("E-mail address confirmation")
         message = _(
