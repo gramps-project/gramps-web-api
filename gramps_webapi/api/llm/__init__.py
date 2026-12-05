@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable
 from typing import Any
@@ -24,6 +25,7 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    SystemPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
@@ -163,6 +165,67 @@ def _output_limit_reached(messages: list[ModelMessage]) -> bool:
     return bool(responses) and responses[-1].finish_reason == "length"
 
 
+FALLBACK_INSTRUCTIONS = """You have reached the limit of lookups for this \
+question and can no longer call tools. Answer now, using only the results \
+below. If they are not enough for a full answer, say briefly what you could \
+not check, so the user can ask a narrower follow-up question.
+
+These are the results of your lookups so far:"""
+
+
+def _fallback_instructions(messages: list[ModelMessage]) -> str:
+    """Instructions to answer without tools, with the current turn's results.
+
+    The results are given as text, so the answer needs no tool calls in its
+    history.
+    """
+    # the current turn starts with the request holding the user's question
+    turn_start = max(
+        (
+            i
+            for i, msg in enumerate(messages)
+            if isinstance(msg, ModelRequest)
+            and any(isinstance(p, UserPromptPart) for p in msg.parts)
+        ),
+        default=0,
+    )
+    turn = messages[turn_start:]
+    calls = {
+        p.tool_call_id: p
+        for msg in turn
+        for p in msg.parts
+        if isinstance(p, ToolCallPart)
+    }
+    found = []
+    for msg in turn:
+        for part in msg.parts:
+            if isinstance(part, ToolReturnPart):
+                call = calls.get(part.tool_call_id)
+                args = call.args_as_json_str() if call else ""
+                found.append(f"{part.tool_name} {args}:\n{part.model_response_str()}")
+    return "\n\n".join([FALLBACK_INSTRUCTIONS, *found])
+
+
+def _text_only(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """The conversation without tool calls, for a request without tools.
+
+    Some providers reject tool calls in the history of a request without
+    tools, or answer with another one. The web app already sends its history
+    like this, other clients may not.
+    """
+    result: list[ModelMessage] = []
+    for msg in messages:
+        keep = (SystemPromptPart, UserPromptPart, TextPart)
+        parts = [p for p in msg.parts if isinstance(p, keep)]
+        if not parts:
+            continue
+        # dropped parts can leave two messages of the same kind in a row
+        if result and type(result[-1]) is type(msg):
+            parts = [*result.pop().parts, *parts]
+        result.append(dataclasses.replace(msg, parts=parts))
+    return result
+
+
 def answer_with_agent(
     prompt: str,
     tree: str,
@@ -244,8 +307,6 @@ def answer_with_agent(
         proposal=proposal,
         docs_url=docs_url,
         client=clean_client(client),
-        max_requests=max_requests,
-        max_tokens=max_tokens,
     )
 
     message_history: list[ModelRequest | ModelResponse] = []
@@ -278,24 +339,24 @@ def answer_with_agent(
         total_tokens_limit=max_tokens,
     )
 
+    user_prompt = [prompt, *image_parts(images)] if images else prompt
+    # no default, as providers reject values above the model's limit
+    model_settings = (
+        ModelSettings(max_tokens=max_output_tokens) if max_output_tokens else None
+    )
     messages: list[ModelMessage] = []
     try:
         # never log the prompt or the answer, they contain private chat content
         logger.debug("Running Pydantic AI agent")
         with capture_run_messages() as messages:
             result = agent.run_sync(
-                [prompt, *image_parts(images)] if images else prompt,
+                user_prompt,
                 deps=deps,
                 message_history=message_history,
                 # only sent with this turn, later turns don't repeat it
                 instructions=PREVIOUS_PROPOSAL_NOTES.get(previous_proposal or ""),
                 usage_limits=usage_limits,
-                # no default, as providers reject values above the model's limit
-                model_settings=(
-                    ModelSettings(max_tokens=max_output_tokens)
-                    if max_output_tokens
-                    else None
-                ),
+                model_settings=model_settings,
             )
         logger.debug("Agent finished with reason: %s", result.response.finish_reason)
         if result.response.finish_reason == "length":
@@ -305,9 +366,25 @@ def answer_with_agent(
             )
         return result
     except UsageLimitExceeded as e:
-        # only if the model ignored the request to wrap up, or a request was
-        # much larger than estimated; see LLM_MAX_REQUESTS and LLM_MAX_TOKENS
-        logger.warning("Agent usage limit exceeded: %s", e)
+        logger.warning(
+            "Agent usage limit exceeded, answering without tools: %s. "
+            "See LLM_MAX_REQUESTS and LLM_MAX_TOKENS",
+            e,
+        )
+        try:
+            # one extra request beyond the limits, so that what was found is
+            # not lost; without tools, the model can only answer
+            with agent.override(tools=[]):
+                return agent.run_sync(
+                    user_prompt,
+                    deps=deps,
+                    message_history=_text_only(message_history),
+                    instructions=_fallback_instructions(messages),
+                    usage_limits=UsageLimits(request_limit=1),
+                    model_settings=model_settings,
+                )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Answering without tools failed")
         abort_with_message(
             429,
             "The question needed more lookups than the AI assistant may make "
