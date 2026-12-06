@@ -39,5 +39,5 @@ class DateFormatsResource(ProtectedResource, GrampsJSONEncoder):
                 "locale": locale.language[0],
                 "formats": formats,
             },
-            cache_control="max-age=31536000, immutable",
+            cache_control="max-age=86400",
         )

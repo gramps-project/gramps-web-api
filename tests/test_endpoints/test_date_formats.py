@@ -7,6 +7,7 @@ from gramps_webapi.auth.const import ROLE_GUEST
 
 from . import BASE_URL, get_test_client
 from .checks import check_conforms_to_openapi_schema, check_requires_token
+from .util import fetch_header
 
 TEST_URL = BASE_URL + "/date-formats/"
 
@@ -51,6 +52,32 @@ class TestDateFormats(unittest.TestCase):
 
         for date_format in response["formats"]:
             self.assertNotIn("\x04", date_format["name"])
+
+    def test_examples_include_known_hard_coded_values(self):
+        """Known locale examples detect mistakes in format construction."""
+        sv_response = check_conforms_to_openapi_schema(
+            self, TEST_URL + "?locale=sv", "DateFormats", role=ROLE_GUEST
+        )
+        de_response = check_conforms_to_openapi_schema(
+            self, TEST_URL + "?locale=de", "DateFormats", role=ROLE_GUEST
+        )
+
+        sv_format_zero = next(
+            item for item in sv_response["formats"] if item["number"] == 0
+        )
+        de_format_six = next(
+            item for item in de_response["formats"] if item["number"] == 6
+        )
+        self.assertEqual(sv_format_zero["example"], "1946-04-22")
+        self.assertEqual(de_format_six["example"], "22.04.1946")
+
+    def test_cache_control_is_revalidatable(self):
+        """Format examples use a short cache lifetime without immutable."""
+        header = fetch_header(self.client, role=ROLE_GUEST)
+        response = self.client.get(TEST_URL + "?locale=sv", headers=header)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "max-age=86400")
 
     @staticmethod
     def _format_example(locale, number):
