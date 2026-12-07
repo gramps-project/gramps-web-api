@@ -176,13 +176,32 @@ def test_gray16_crops_keep_gradient():
     assert_gray_gradient(Image.open(cropped))
 
 
-@pytest.mark.parametrize("mode", ["I;16", "I;16B", "I"])
+@pytest.mark.parametrize("mode", ["I;16", "I;16B"])
 def test_save_image_buffer_scales_16bit_modes(mode):
     """All of Pillow's 16-bit grayscale modes are scaled down to 8 bits."""
-    image = Image.open(make_gray16_png()).convert("I")
-    if mode != "I":
-        image = image.convert(mode)
+    image = Image.open(make_gray16_png()).convert("I").convert(mode)
     assert_gray_gradient(Image.open(save_image_buffer(image, fmt="PNG")))
+
+
+def test_32bit_gray_is_not_scaled():
+    """A 32-bit `I` image's range is unknown, so small values stay visible."""
+    image = Image.frombytes("I", (4, 1), struct.pack("<4i", 0, 64, 128, 255))
+    result = Image.open(save_image_buffer(image, fmt="PNG")).convert("L")
+    assert [result.getpixel((x, 0)) for x in range(4)] == [0, 64, 128, 255]
+
+
+def test_gray16_map_tile_keeps_transparency():
+    """Scaling must not move the 16-bit transparent color onto other pixels.
+
+    With the key left as is, 51400 / 257 = 200 would become transparent instead.
+    """
+    pixels = struct.pack("<2H", 200, 51400) * 2
+    image = Image.frombytes("I;16", (2, 2), pixels)
+    image.info["transparency"] = 200
+    tile = Image.open(get_map_tile(image, [[-10, -180], [10, 180]], 0, 0, 0))
+    row = tile.height // 2
+    assert tile.getpixel((0, row))[3] == 0
+    assert tile.getpixel((tile.width - 1, row))[3] == 255
 
 
 def test_gray16_icc_profile_is_color_managed():

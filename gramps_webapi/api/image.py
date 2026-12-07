@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Union
 
-from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageCms, ImageMath, ImageOps, UnidentifiedImageError
 from PIL.Image import DecompressionBombError
 from PIL.Image import Image as ImageType
 
@@ -87,20 +87,28 @@ def exif_transpose(image: ImageType) -> ImageType:
 def prevent_clipping(image: ImageType) -> ImageType:
     """Keep later conversions to 8 bits from clipping the image's samples.
 
-    Pillow clamps instead of scaling when it converts integer grayscale modes
-    (`I`, `I;16`, ...) to `L` or `RGB`, which turns typical 16-bit scans into a
-    white image, and it cannot resize some of them at all. So such images are
-    scaled to `L` here; all others are returned unchanged.
+    Pillow clamps instead of scaling when it converts 16-bit grayscale (`I;16`,
+    `I;16B`, ...) to `L` or `RGB`, which turns typical scans into a white image,
+    and it cannot resize some of them at all. So such images are scaled to `L`,
+    or `LA` if they have a transparent color; all others are returned unchanged.
 
-    Samples are assumed to be in the 16-bit range, as in scans; larger values in
-    a 32-bit `I` image still end up white. `I` is included because older Pillow
-    versions open 16-bit grayscale PNGs in that mode.
+    32-bit `I` images are left alone: their range is unknown, and Pillow opens
+    16-bit PNGs and TIFFs as `I;16`.
     """
-    if image.mode != "I" and not image.mode.startswith("I;16"):
+    if not image.mode.startswith("I;16"):
         return image
+    gray = image.convert("I")
     # `point` only supports linear functions for `I`, which is all we need;
     # 257 maps 65535 to 255 exactly. Conversions keep `info`, e.g. the ICC profile.
-    return image.convert("I").point(lambda p: p / 257).convert("L")
+    scaled = gray.point(lambda p: p / 257).convert("L")
+    key = scaled.info.pop("transparency", None)
+    if isinstance(key, int):
+        # the 16-bit key would match the wrong pixels (or none) after scaling
+        alpha = ImageMath.lambda_eval(
+            lambda args: args["notequal"](args["gray"], key) * 255, gray=gray
+        )
+        scaled.putalpha(alpha.convert("L"))
+    return scaled
 
 
 def open_image(fp: Union[BinaryIO, FilenameOrPath]) -> ImageType:

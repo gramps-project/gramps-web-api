@@ -106,6 +106,14 @@ def test_normalize_scales_16bit_grayscale():
     assert img.getpixel((img.width // 2, img.height - 1)) > 240
 
 
+def test_normalize_flattens_16bit_transparency():
+    """The transparent color of a 16-bit grayscale image becomes white."""
+    image = Image.new("I;16", (10, 10), 1000)
+    image.info["transparency"] = 1000
+    img = _decode(normalize_image(_encode(image, "PNG")))
+    assert img.getpixel((5, 5)) == (255, 255, 255)
+
+
 def test_normalize_accepts_data_url():
     """Data URLs, as read by browsers, are accepted."""
     data = _encode(Image.new("L", (8, 8)), "GIF")
