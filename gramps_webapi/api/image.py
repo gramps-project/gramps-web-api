@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterator, Union
 
-from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageCms, ImageMath, ImageOps, UnidentifiedImageError
 from PIL.Image import DecompressionBombError
 from PIL.Image import Image as ImageType
 
@@ -84,6 +84,33 @@ def exif_transpose(image: ImageType) -> ImageType:
     return image
 
 
+def prevent_clipping(image: ImageType) -> ImageType:
+    """Keep later conversions to 8 bits from clipping the image's samples.
+
+    Pillow clamps instead of scaling when it converts 16-bit grayscale (`I;16`,
+    `I;16B`, ...) to `L` or `RGB`, which turns typical scans into a white image,
+    and it cannot resize some of them at all. So such images are scaled to `L`,
+    or `LA` if they have a transparent color; all others are returned unchanged.
+
+    32-bit `I` images are left alone: their range is unknown, and Pillow opens
+    16-bit PNGs and TIFFs as `I;16`.
+    """
+    if not image.mode.startswith("I;16"):
+        return image
+    gray = image.convert("I")
+    # `point` only supports linear functions for `I`, which is all we need;
+    # 257 maps 65535 to 255 exactly. Conversions keep `info`, e.g. the ICC profile.
+    scaled = gray.point(lambda p: p / 257).convert("L")
+    key = scaled.info.pop("transparency", None)
+    if isinstance(key, int):
+        # the 16-bit key would match the wrong pixels (or none) after scaling
+        alpha = ImageMath.lambda_eval(
+            lambda args: args["notequal"](args["gray"], key) * 255, gray=gray
+        )
+        scaled.putalpha(alpha.convert("L"))
+    return scaled
+
+
 def open_image(fp: Union[BinaryIO, FilenameOrPath]) -> ImageType:
     """Open an image, decoding it eagerly so that corrupt data fails here."""
     with abort_on_image_errors():
@@ -103,7 +130,8 @@ def image_thumbnail(image: ImageType, size: int, square: bool = False) -> ImageT
 
     If `square` is true, the image is cropped to a centered square.
     """
-    img = exif_transpose(image)
+    # before resizing, which fails for some 16-bit modes
+    img = prevent_clipping(exif_transpose(image))
     if square:
         # don't enlarge image: square size is at most shorter (!) side's length
         size_orig = min(img.size)
@@ -139,7 +167,7 @@ def crop_image(image: ImageType, x1: int, y1: int, x2: int, y2: int) -> ImageTyp
     """
     # Apply EXIF orientation before cropping so that the percentage coordinates
     # (which are defined in display/viewing space) map to the correct pixels.
-    image = exif_transpose(image)
+    image = prevent_clipping(exif_transpose(image))
     width, height = image.size
     x1_abs = x1 * width / 100
     x2_abs = x2 * width / 100
@@ -151,6 +179,7 @@ def crop_image(image: ImageType, x1: int, y1: int, x2: int, y2: int) -> ImageTyp
 def save_image_buffer(image: ImageType, fmt="AVIF") -> BinaryIO:
     """Save an image to a binary buffer."""
     buffer = io.BytesIO()
+    image = prevent_clipping(image)
     supports_alpha = fmt.upper() in ("AVIF", "PNG", "WEBP")
     if image.mode == "RGBA" and not supports_alpha:
         image = image.convert("RGB")
@@ -437,7 +466,7 @@ def get_map_tile(
     Source image assumed equirectangular (linear lat/lon → pixel).
     Destination tile uses Web Mercator for correct geographic placement.
     """
-    image = exif_transpose(image)
+    image = prevent_clipping(exif_transpose(image))
 
     img_lat_min, img_lon_min = bounds[0]
     img_lat_max, img_lon_max = bounds[1]

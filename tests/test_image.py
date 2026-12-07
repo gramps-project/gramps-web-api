@@ -28,7 +28,11 @@ import subprocess
 import warnings
 import pytest
 from gramps_webapi.app import create_app
-from gramps_webapi.api.image import ThumbnailHandler, save_image_buffer
+from gramps_webapi.api.image import (
+    ThumbnailHandler,
+    get_map_tile,
+    save_image_buffer,
+)
 from gramps_webapi.const import MIME_PDF
 from PIL import Image, ImageCms, TiffImagePlugin, TiffTags
 from werkzeug.exceptions import HTTPException
@@ -125,6 +129,102 @@ def test_malformed_icc_profile_falls_back_without_raising():
 
     assert result.mode == "RGB"
     assert result.info.get("icc_profile") is None
+
+
+def make_gray16_png(width: int = 256, height: int = 16) -> io.BytesIO:
+    """A 16-bit grayscale PNG with a horizontal gradient from 2030 to 65535.
+
+    All samples are above 255, so clamping to 8 bits makes it entirely white.
+    """
+    pixels = b"".join(
+        struct.pack("<H", 2030 + (65535 - 2030) * x // (width - 1))
+        for _ in range(height)
+        for x in range(width)
+    )
+    buffer = io.BytesIO()
+    Image.frombytes("I;16", (width, height), pixels).save(buffer, format="PNG")
+    buffer.seek(0)
+    return buffer
+
+
+def assert_gray_gradient(image: Image.Image) -> None:
+    """The gradient must survive: dark on the left, white on the right."""
+    gray = image.convert("L")
+    assert gray.getpixel((0, 0)) < 20
+    assert gray.getpixel((gray.width - 1, 0)) > 240
+
+
+@pytest.mark.parametrize("fmt", ["AVIF", "PNG"])
+def test_gray16_thumbnail_keeps_gradient(fmt):
+    """16-bit grayscale must be scaled to 8 bits, not clamped to white.
+
+    Regression test for https://github.com/gramps-project/gramps-web-api/issues/1209.
+    The image is large enough that Pillow reduces it, which fails for `I;16`.
+    """
+    handler = ThumbnailHandler(make_gray16_png(2560, 160), "image/png")
+    thumb = Image.open(handler.get_thumbnail(256, fmt=fmt))
+    assert thumb.size == (256, 16)
+    assert_gray_gradient(thumb)
+
+
+def test_gray16_crops_keep_gradient():
+    """Cropped images and thumbnails of 16-bit grayscale are not white either."""
+    handler = ThumbnailHandler(make_gray16_png(), "image/png")
+    assert_gray_gradient(Image.open(handler.get_cropped(0, 0, 100, 100, fmt="PNG")))
+    handler = ThumbnailHandler(make_gray16_png(), "image/png")
+    cropped = handler.get_thumbnail_cropped(64, 0, 0, 100, 100, fmt="PNG")
+    assert_gray_gradient(Image.open(cropped))
+
+
+@pytest.mark.parametrize("mode", ["I;16", "I;16B"])
+def test_save_image_buffer_scales_16bit_modes(mode):
+    """All of Pillow's 16-bit grayscale modes are scaled down to 8 bits."""
+    image = Image.open(make_gray16_png()).convert("I").convert(mode)
+    assert_gray_gradient(Image.open(save_image_buffer(image, fmt="PNG")))
+
+
+def test_32bit_gray_is_not_scaled():
+    """A 32-bit `I` image's range is unknown, so small values stay visible."""
+    image = Image.frombytes("I", (4, 1), struct.pack("<4i", 0, 64, 128, 255))
+    result = Image.open(save_image_buffer(image, fmt="PNG")).convert("L")
+    assert [result.getpixel((x, 0)) for x in range(4)] == [0, 64, 128, 255]
+
+
+def test_gray16_map_tile_keeps_transparency():
+    """Scaling must not move the 16-bit transparent color onto other pixels.
+
+    With the key left as is, 51400 / 257 = 200 would become transparent instead.
+    """
+    pixels = struct.pack("<2H", 200, 51400) * 2
+    image = Image.frombytes("I;16", (2, 2), pixels)
+    image.info["transparency"] = 200
+    tile = Image.open(get_map_tile(image, [[-10, -180], [10, 180]], 0, 0, 0))
+    row = tile.height // 2
+    assert tile.getpixel((0, row))[3] == 0
+    assert tile.getpixel((tile.width - 1, row))[3] == 255
+
+
+def test_gray16_icc_profile_is_color_managed():
+    """A 16-bit grayscale image's ICC profile is converted like an 8-bit one's."""
+    image = Image.open(make_gray16_png())
+    image.info["icc_profile"] = GRAYSCALE_ICC_PROFILE
+    result = Image.open(save_image_buffer(image, fmt="AVIF"))
+    result.load()
+    assert_gray_gradient(result)
+    icc = result.info.get("icc_profile")
+    assert icc is not None
+    color_space = ImageCms.ImageCmsProfile(io.BytesIO(icc)).profile.xcolor_space
+    assert color_space.strip() == "RGB"
+
+
+def test_gray16_map_tile_keeps_gradient():
+    """Map tiles of 16-bit grayscale images are not white either."""
+    image = Image.open(make_gray16_png())
+    # the image covers the tile's whole width at zoom 0
+    tile = Image.open(get_map_tile(image, [[-10, -180], [10, 180]], 0, 0, 0))
+    row = tile.height // 2
+    assert tile.getpixel((0, row))[0] < 20
+    assert tile.getpixel((tile.width - 1, row))[0] > 240
 
 
 def make_two_page_pdf(
