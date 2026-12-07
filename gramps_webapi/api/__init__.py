@@ -51,6 +51,7 @@ from .resources.bookmarks import (
 from .resources.chat import ChatResource
 from .resources.citations import CitationResource, CitationsResource
 from .resources.config import ConfigResource, ConfigsResource
+from .resources.date_formats import DateFormatsResource
 from .resources.dna import DnaMatchParserResource, PersonDnaMatchesResource
 from .resources.events import EventResource, EventSpanResource, EventsResource
 from .resources.export_media import MediaArchiveFileResource, MediaArchiveResource
@@ -849,6 +850,9 @@ register_endpt(
 register_endpt(HolidaysResource, "/holidays/", "holidays", tags=["Holidays"])
 # Metadata
 register_endpt(MetadataResource, "/metadata/", "metadata", tags=["Metadata"])
+register_endpt(
+    DateFormatsResource, "/date-formats/", "date_formats", tags=["Date Formats"]
+)
 register_endpt(
     MetadataResearcherResource,
     "/metadata/researcher/",
