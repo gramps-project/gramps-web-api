@@ -97,6 +97,15 @@ def test_normalize_keeps_small_images_and_flattens_alpha():
     assert img.getpixel((5, 5)) == (255, 255, 255)
 
 
+def test_normalize_scales_16bit_grayscale():
+    """16-bit grayscale is scaled to 8 bits, not clamped to white or rejected."""
+    gradient = Image.linear_gradient("L").resize((4000, 256)).convert("I")
+    png = _encode(gradient.point(lambda p: p * 257).convert("I;16"), "PNG")
+    img = _decode(normalize_image(png)).convert("L")
+    assert img.getpixel((img.width // 2, 0)) < 20
+    assert img.getpixel((img.width // 2, img.height - 1)) > 240
+
+
 def test_normalize_accepts_data_url():
     """Data URLs, as read by browsers, are accepted."""
     data = _encode(Image.new("L", (8, 8)), "GIF")

@@ -37,6 +37,8 @@ from pydantic_ai.messages import (
     UploadedFile,
 )
 
+from ..image import prevent_clipping
+
 MAX_IMAGES = 4
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 # long edge in pixels; larger images are downscaled by most providers anyway
@@ -77,7 +79,7 @@ def normalize_image(data: str) -> str:
                 raise InvalidImageError("Unsupported image format.")
             opened.draft("RGB", (MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))  # fast JPEG decoding
             # for an animated GIF, this is the first frame
-            img: Image.Image = ImageOps.exif_transpose(opened)
+            img: Image.Image = prevent_clipping(ImageOps.exif_transpose(opened))
             img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
             if img.mode != "RGB":
                 rgba = img.convert("RGBA")
