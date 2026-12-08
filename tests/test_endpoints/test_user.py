@@ -367,6 +367,7 @@ class TestUser(unittest.TestCase):
                 "full_name": None,
                 "tree": self.tree,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
         # user cannot view others
@@ -390,6 +391,7 @@ class TestUser(unittest.TestCase):
                 "full_name": None,
                 "tree": self.tree,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
         # owner cannot view other tree
@@ -419,6 +421,7 @@ class TestUser(unittest.TestCase):
                 "full_name": None,
                 "tree": self.tree2,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
 
@@ -721,6 +724,7 @@ class TestUser(unittest.TestCase):
                 "full_name": "My Name",
                 "tree": self.tree,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
         # user cannot change others
@@ -751,6 +755,7 @@ class TestUser(unittest.TestCase):
                 "full_name": "His Name",
                 "tree": self.tree,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
 
@@ -870,6 +875,7 @@ class TestUser(unittest.TestCase):
                 "name": "new_user",
                 "tree": self.tree,
                 "user_id": ANY,
+                "person_handle": None,
             },
         )
         # check token for new user
@@ -1020,6 +1026,7 @@ class TestUser(unittest.TestCase):
                     "name": "new_user_2",
                     "tree": self.tree,
                     "user_id": ANY,
+                    "person_handle": None,
                 },
             )
             # new user cannot get token
@@ -1283,6 +1290,7 @@ class TestUser(unittest.TestCase):
                     "name": "new_user_3",
                     "tree": self.tree,
                     "user_id": ANY,
+                    "person_handle": None,
                 },
             )
             # try getting list of people with email confirmation token

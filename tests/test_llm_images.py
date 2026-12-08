@@ -261,6 +261,10 @@ def test_images_reach_the_model_but_not_the_history(app, monkeypatch):
         "gramps_webapi.api.tasks.update_usage_ai",
         lambda new, tree: charged.append(new),
     )
+    # the minimal app has no user database
+    monkeypatch.setattr(
+        "gramps_webapi.api.llm.user_person_instructions", lambda *args: None
+    )
 
     with app.app_context():
         result = process_chat(
@@ -319,6 +323,10 @@ def test_files_in_history_responses_are_stripped(app, monkeypatch):
     monkeypatch.setattr(
         "gramps_webapi.api.tasks.update_usage_ai",
         lambda new, tree: charged.append(new),
+    )
+    # the minimal app has no user database
+    monkeypatch.setattr(
+        "gramps_webapi.api.llm.user_person_instructions", lambda *args: None
     )
     image = BinaryContent(data=b"image", media_type="image/png")
     history = ModelMessagesTypeAdapter.dump_json(

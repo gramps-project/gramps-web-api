@@ -18,14 +18,17 @@ and API parameters are then still accepted but ignored.
 | Version | Target | Gramps | Breaking changes |
 |---|---|---|---|
 | 3.26.x | current | 6.0 | Gramps QL removed, `/query/` request body |
-| 3.27.0 | end of November 2026 | 6.0 |
+| 3.27.0 | December 2026 | 6.0 | none, but a user database migration |
 | 3.x | as needed | 6.0 | none |
 | 4.0.0 | TBD | 6.1 | multi-tree by default, removals below |
 | 5.0.0 | TBD | 6.2 | TBD |
 
 ## Breaking in 3.27
 
-TBD
+None, but the user database needs a migration: it gets a new column for linking users
+to people ([#1212](https://github.com/gramps-project/gramps-web-api/issues/1212)). The
+Docker image migrates on start; other deployments run
+`python3 -m gramps_webapi --config <config file> user migrate` before starting the new version.
 
 ## Breaking in 4.0
 

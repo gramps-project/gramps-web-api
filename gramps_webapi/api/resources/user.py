@@ -30,6 +30,7 @@ from marshmallow import Schema, validate
 from webargs import fields
 
 from ...auth import (
+    UNCHANGED,
     add_user,
     add_users,
     authorized,
@@ -60,6 +61,7 @@ from ...auth.const import (
     PERM_MAKE_ADMIN,
     PERM_VIEW_OTHER_TREE_USER,
     PERM_VIEW_OTHER_USER,
+    PERM_VIEW_PRIVATE,
     ROLE_ADMIN,
     ROLE_DISABLED,
     ROLE_OWNER,
@@ -69,7 +71,7 @@ from ...auth.const import (
     SCOPE_CREATE_OWNER,
     SCOPE_RESET_PW,
 )
-from ...single_tree import is_single_tree, resolve_tree_argument
+from ...single_tree import get_single_tree_id, is_single_tree, resolve_tree_argument
 from ..auth import has_permissions, require_permissions
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
@@ -81,6 +83,9 @@ from ..tasks import (
 )
 from ..util import (
     abort_with_message,
+    close_db,
+    get_db_handle,
+    get_db_outside_request,
     get_tree_from_jwt,
     get_tree_id,
     get_tree_id_or_none,
@@ -161,6 +166,49 @@ def abort_if_local_auth_disabled() -> None:
     """
     if is_local_auth_disabled():
         abort_with_message(405, "Local authentication is disabled")
+
+
+def _existing_handles(tree: str | None, handles: set[str]) -> set[str]:
+    """Return those of the person handles that exist in a tree.
+
+    People the caller can't see count as missing.
+    """
+    if not handles or not tree or not tree_exists(tree):
+        return set()
+    if tree == get_tree_from_jwt():
+        # the request's database, which hides private people if it must
+        db_handle = get_db_handle()
+        return {handle for handle in handles if db_handle.has_person_handle(handle)}
+    db_handle = get_db_outside_request(
+        tree=tree,
+        view_private=has_permissions([PERM_VIEW_PRIVATE]),
+        readonly=True,
+        user_id=get_jwt_identity(),
+    )
+    try:
+        return {handle for handle in handles if db_handle.has_person_handle(handle)}
+    finally:
+        close_db(db_handle)
+
+
+def check_person_links(user_details: list[dict]) -> None:
+    """Set links to people who no longer exist, or are hidden, to None.
+
+    The link is only checked when read: people can be deleted or merged away
+    outside of this API, e.g. in Gramps Desktop.
+    """
+    handles_by_tree: dict[str | None, set[str]] = {}
+    for details in user_details:
+        if details.get("person_handle"):
+            # in a single-tree setup, an empty tree is the configured tree
+            tree = details.get("tree") or get_single_tree_id()
+            handles_by_tree.setdefault(tree, set()).add(details["person_handle"])
+    existing = set()
+    for tree, handles in handles_by_tree.items():
+        existing |= _existing_handles(tree, handles)
+    for details in user_details:
+        if details.get("person_handle") not in existing:
+            details["person_handle"] = None
 
 
 class UserChangeBase(ProtectedResource):
@@ -270,6 +318,7 @@ class UsersResource(ProtectedResource):
             include_guid=True,
             include_oidc_accounts=include_oidc,
         )
+        check_person_links(details)
 
         res = jsonify(details)
         res.headers.add("X-Total-Count", str(total_count))
@@ -354,6 +403,17 @@ class UserPutBodyArgs(Schema):
         },
     )
 
+    person_handle = fields.Str(
+        required=False,
+        allow_none=True,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Handle of the person in the user's tree that the"
+            " user is, or null to remove the link. Requires the permission to"
+            " edit other users, also for one's own user."
+        },
+    )
+
 
 class UserPostBodyArgs(Schema):
     """Body arguments for POST /users/<user_name>/."""
@@ -411,6 +471,7 @@ class UserResource(UserChangeBase):
         if details is None:
             # user does not exist
             abort_with_message(404, "User does not exist")
+        check_person_links([details])
 
         # Always include OIDC account information if OIDC is enabled and user has permissions
         if is_oidc_enabled() and has_permissions([PERM_VIEW_OTHER_USER]):
@@ -430,6 +491,10 @@ class UserResource(UserChangeBase):
         for example a service account's, and ends all of their sessions. The
         response never carries the password.
         """
+        if "person_handle" in args and user_name == "-":
+            # users may not choose who they are; editing other users is what
+            # owners may do, so they can still link themselves
+            require_permissions([PERM_EDIT_OTHER_USER])
         user_name, other_tree = self.prepare_edit(user_name)
 
         if "password" in args:
@@ -491,6 +556,8 @@ class UserResource(UserChangeBase):
                 user_name,
                 "Cannot downgrade the only owner or higher user of a tree",
             )
+        if args.get("person_handle"):
+            self.abort_unless_person_exists(user_name, args)
         try:
             modify_user(
                 name=user_name,
@@ -500,10 +567,33 @@ class UserResource(UserChangeBase):
                 fullname=args.get("full_name"),
                 role=args.get("role"),
                 tree=args.get("tree"),
+                person_handle=args.get("person_handle", UNCHANGED),
             )
         except ValueError as exc:
             abort_with_message(409, str(exc))
         return "", 200
+
+    @staticmethod
+    def abort_unless_person_exists(user_name: str, args: dict) -> None:
+        """Abort unless the person to link exists in the user's tree."""
+        # with a new tree, the person must be in that one
+        tree = args.get("tree") or get_tree_id_or_none(get_guid(user_name))
+        if not tree:
+            abort_with_message(422, "User has no tree")
+        if tree == get_tree_from_jwt():
+            db_handle = get_db_handle()
+            exists = db_handle.has_person_handle(args["person_handle"])
+        else:
+            # site admins, who may see everything
+            db_handle = get_db_outside_request(
+                tree=tree, view_private=True, readonly=True, user_id=get_jwt_identity()
+            )
+            try:
+                exists = db_handle.has_person_handle(args["person_handle"])
+            finally:
+                close_db(db_handle)
+        if not exists:
+            abort_with_message(422, "Person does not exist in the user's tree")
 
     @api_blueprint.arguments(UserPostBodyArgs, location="json")
     def post(self, args, user_name: str):

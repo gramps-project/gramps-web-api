@@ -145,3 +145,26 @@ def test_get_note_tool(monkeypatch):
     tools, prompt = _tools_and_prompt()
     assert "get_note" in tools
     assert "`/note/ID` → get_note" in prompt
+
+
+@pytest.mark.parametrize("system_prompt_override", [None, "Custom prompt."])
+def test_agent_is_told_who_the_user_is(monkeypatch, system_prompt_override):
+    """The user's person reaches the model, also with a custom system prompt."""
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    seen = {}
+
+    def model_function(messages, info: AgentInfo) -> ModelResponse:
+        seen["instructions"] = info.instructions
+        return ModelResponse(parts=[TextPart(content="done")])
+
+    agent = create_agent("gpt-4o-mini", system_prompt_override=system_prompt_override)
+    deps = AgentDeps(
+        tree="tree",
+        include_private=False,
+        max_context_length=1000,
+        user_id="user",
+        user_person="The user is Jane Doe.",
+    )
+    with agent.override(model=FunctionModel(model_function)):
+        agent.run_sync("question", deps=deps)
+    assert "The user is Jane Doe." in seen["instructions"]

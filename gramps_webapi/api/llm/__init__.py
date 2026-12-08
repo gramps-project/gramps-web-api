@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 from flask import current_app
+from gramps.gen.display.name import displayer as name_displayer
+from gramps.gen.errors import HandleError
 from openai import OpenAIError
 from pydantic import ValidationError
 from pydantic_ai import ModelMessagesTypeAdapter, capture_run_messages
@@ -35,6 +37,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
+from ...auth import get_person_handle
 from ..util import abort_with_message, close_db, get_db_outside_request, get_logger
 from .agent import create_agent
 from .deps import AgentDeps, Proposal
@@ -240,6 +243,36 @@ def _text_only(messages: list[ModelMessage]) -> list[ModelMessage]:
     return result
 
 
+def user_person_instructions(
+    tree: str, include_private: bool, user_id: str
+) -> str | None:
+    """Return instructions saying who in the tree the user is, if known."""
+    handle = get_person_handle(user_id)
+    if not handle:
+        return None
+    db_handle = get_db_outside_request(
+        tree=tree, view_private=include_private, readonly=True, user_id=user_id
+    )
+    try:
+        # a restricted database hides private people
+        person = db_handle.get_person_from_handle(handle)
+    except HandleError:
+        # deleted, e.g. in Gramps Desktop
+        person = None
+    try:
+        if person is None:
+            return None
+        name = name_displayer.display(person)
+        return (
+            f"The user you are talking to is {name} (Gramps ID"
+            f" {person.gramps_id}) in this tree. When they say I, me or my, they"
+            " mean this person, e.g. my grandmother is this person's"
+            " grandmother."
+        )
+    finally:
+        close_db(db_handle)
+
+
 def answer_with_agent(
     prompt: str,
     tree: str,
@@ -252,6 +285,7 @@ def answer_with_agent(
     images: list[str] | None = None,
     previous_proposal: str | None = None,
     client: str | None = None,
+    user_person: str | None = None,
 ):
     """Answer a prompt using Pydantic AI agent.
 
@@ -275,6 +309,8 @@ def answer_with_agent(
             otherwise.
         client: Name and version of the app the user chats in, from its
             Gramps-Client header, e.g. "Gramps Web/26.11.0".
+        user_person: Instructions saying who in the tree the user is, from
+            user_person_instructions.
 
     Returns:
         AgentRunResult containing the response and metadata
@@ -321,6 +357,7 @@ def answer_with_agent(
         proposal=proposal,
         docs_url=docs_url,
         client=clean_client(client),
+        user_person=user_person,
     )
 
     message_history: list[ModelRequest | ModelResponse] = []

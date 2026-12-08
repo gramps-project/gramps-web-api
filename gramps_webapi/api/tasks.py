@@ -1197,6 +1197,7 @@ def process_chat(
         answer_with_agent,
         clean_answer,
         extract_metadata_from_result,
+        user_person_instructions,
     )
     from gramps_webapi.api.llm.deps import Proposal
     from gramps_webapi.api.llm.images import strip_images
@@ -1225,6 +1226,7 @@ def process_chat(
         images=images,
         previous_proposal=previous_proposal,
         client=client,
+        user_person=user_person_instructions(tree, include_private, user_id),
     )
     # charged here rather than by the endpoint, so a chat run on the task
     # queue is charged too; each image is sent with every model request of
