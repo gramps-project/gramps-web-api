@@ -197,17 +197,25 @@ def check_person_links(user_details: list[dict]) -> None:
     The link is only checked when read: people can be deleted or merged away
     outside of this API, e.g. in Gramps Desktop.
     """
+
+    def tree_of(details: dict) -> str | None:
+        # in a single-tree setup, an empty tree is the configured tree
+        return details.get("tree") or get_single_tree_id()
+
     handles_by_tree: dict[str | None, set[str]] = {}
     for details in user_details:
         if details.get("person_handle"):
-            # in a single-tree setup, an empty tree is the configured tree
-            tree = details.get("tree") or get_single_tree_id()
-            handles_by_tree.setdefault(tree, set()).add(details["person_handle"])
-    existing = set()
-    for tree, handles in handles_by_tree.items():
-        existing |= _existing_handles(tree, handles)
+            handles_by_tree.setdefault(tree_of(details), set()).add(
+                details["person_handle"]
+            )
+    # keyed by tree, as copied trees share handles
+    existing = {
+        (tree, handle)
+        for tree, handles in handles_by_tree.items()
+        for handle in _existing_handles(tree, handles)
+    }
     for details in user_details:
-        if details.get("person_handle") not in existing:
+        if (tree_of(details), details.get("person_handle")) not in existing:
             details["person_handle"] = None
 
 

@@ -86,6 +86,7 @@ USER_DB_URI="sqlite:///{cls.user_db.name}"
             "email": None,
             "full_name": "",
             "tree": None,
+            "person_handle": None,
         }
         assert details.get("fullname") is None
 
@@ -118,6 +119,7 @@ USER_DB_URI="sqlite:///{cls.user_db.name}"
             "email": "Email2",
             "tree": "Tree2",
             "role": 1,
+            "person_handle": None,
         }
 
     def test_add_delete_user(self):

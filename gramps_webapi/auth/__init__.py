@@ -171,17 +171,23 @@ def get_tree(guid: str) -> Optional[str]:
     return tree
 
 
-def get_person_handle(guid: str) -> Optional[str]:
-    """Get the handle of the person a user is linked to, if any.
+def get_person_link(guid: str) -> tuple[Optional[str], Optional[str]]:
+    """Get the tree and the handle of the person a user is linked to.
 
-    Unknown users have none.
+    The tree is the user's tree, as stored, so it is empty for users of a
+    single-tree setup. Unknown users have no link.
     """
     try:
-        query = user_db.session.query(User.person_handle)  # pylint: disable=no-member
-        return query.filter_by(id=guid).scalar()
+        query = user_db.session.query(  # pylint: disable=no-member
+            User.tree, User.person_handle
+        )
+        row = query.filter_by(id=guid).one_or_none()
     except StatementError:
         # not a valid user ID
-        return None
+        return None, None
+    if row is None:
+        return None, None
+    return row.tree, row.person_handle
 
 
 def move_person_links(tree: str, old_handle: str, new_handle: str) -> None:
