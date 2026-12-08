@@ -3532,6 +3532,14 @@ class UserSchema(_Base):
             " empty for treeless site admins."
         },
     )
+    person_handle = fields.Str(
+        allow_none=True,
+        metadata={
+            "description": "Handle of the person in the user's tree that the"
+            " user is, set by an owner. Null if there is none, if the person no"
+            " longer exists or if the caller can't see them."
+        },
+    )
     oidc_accounts = fields.List(
         fields.Nested(UserOIDCAccountSchema),
         metadata={

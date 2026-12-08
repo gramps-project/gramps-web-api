@@ -34,7 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.functions import coalesce
 
 from ..const import DB_CONFIG_ALLOWED_KEYS
-from ..single_tree import treeless_users_belong_to
+from ..single_tree import get_single_tree_id, treeless_users_belong_to
 from .const import (
     ACCESS_TOKEN_LABEL_MAX_LENGTH,
     ACCESS_TOKEN_MAX_PER_SCOPE,
@@ -52,6 +52,9 @@ from .sql_guid import GUID
 user_db = SQLAlchemy()
 
 MAX_PUSH_SUBSCRIPTIONS_PER_USER = 20
+
+# default for arguments where None is a valid new value
+UNCHANGED: Any = object()
 
 
 def add_user(
@@ -168,6 +171,38 @@ def get_tree(guid: str) -> Optional[str]:
     return tree
 
 
+def get_person_link(guid: str) -> tuple[Optional[str], Optional[str]]:
+    """Get the tree and the handle of the person a user is linked to.
+
+    The tree is the user's tree, as stored, so it is empty for users of a
+    single-tree setup. Unknown users have no link.
+    """
+    try:
+        query = user_db.session.query(  # pylint: disable=no-member
+            User.tree, User.person_handle
+        )
+        row = query.filter_by(id=guid).one_or_none()
+    except StatementError:
+        # not a valid user ID
+        return None, None
+    if row is None:
+        return None, None
+    return row.tree, row.person_handle
+
+
+def move_person_links(tree: str, old_handle: str, new_handle: str) -> None:
+    """Link the users of a tree linked to a person to another person instead.
+
+    For person merges, where the person with `old_handle` is removed.
+    """
+    user_db.session.execute(  # pylint: disable=no-member
+        sa.update(User)
+        .where(_belongs_to_tree(tree), User.person_handle == old_handle)
+        .values(person_handle=new_handle)
+    )
+    user_db.session.commit()  # pylint: disable=no-member
+
+
 def get_role(guid: str) -> int:
     """Get the role of an existing user by GUID."""
     try:
@@ -208,8 +243,13 @@ def modify_user(
     email: Optional[str] = None,
     role: Optional[int] = None,
     tree: Optional[str] = None,
+    person_handle: Optional[str] = UNCHANGED,
 ) -> None:
-    """Modify an existing user."""
+    """Modify an existing user.
+
+    `person_handle` None removes the link to a person. When the user moves to
+    another tree, the link is removed unless a new one is given.
+    """
     query = user_db.session.query(User)  # pylint: disable=no-member
     user = query.filter_by(name=name).one()
     if name_new is not None:
@@ -228,7 +268,13 @@ def modify_user(
             user.token_version = (user.token_version or 0) + 1
         user.role = role
     if tree is not None:
+        # in a single-tree setup, an empty tree is the configured tree
+        if (tree or get_single_tree_id()) != (user.tree or get_single_tree_id()):
+            # the handle means nothing in another tree
+            user.person_handle = None
         user.tree = tree
+    if person_handle is not UNCHANGED:
+        user.person_handle = person_handle
     try:
         user_db.session.commit()  # pylint: disable=no-member
     except IntegrityError as exc:
@@ -296,6 +342,7 @@ def _get_user_detail(
         "full_name": user.fullname,
         "role": user.role,
         "tree": user.tree,
+        "person_handle": user.person_handle,
     }
     if include_guid:
         details["user_id"] = user.id
@@ -1109,6 +1156,8 @@ class User(user_db.Model):  # type: ignore
     token_version: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
+    # handle of the person in the user's tree that this user is; set by owners
+    person_handle: Mapped[str | None] = mapped_column(sa.String)
 
     def __repr__(self):
         """Return string representation of instance."""

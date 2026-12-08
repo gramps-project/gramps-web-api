@@ -241,6 +241,11 @@ def _has_provider_prefix(model_name: str) -> bool:
     return True
 
 
+def _user_person_instructions(ctx: RunContext[AgentDeps]) -> str:
+    """Tell the model who in the tree the user is, if known."""
+    return ctx.deps.user_person or ""
+
+
 def create_agent(
     model_name: str,
     base_url: str | None = None,
@@ -299,6 +304,8 @@ def create_agent(
         system_prompt=system_prompt,
         capabilities=[ProcessHistory(_compact_history)],
     )
+    # dynamic, so that a custom LLM_SYSTEM_PROMPT gets it, too
+    agent.instructions(_user_person_instructions)
     agent.tool(get_current_date)
     agent.tool(search_genealogy_database)
     agent.tool(get_person)

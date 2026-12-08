@@ -38,6 +38,7 @@ from webargs import fields
 
 from gramps_webapi.types import ResponseReturnValue
 
+from ...auth import move_person_links
 from ...auth.const import PERM_DEL_OBJ, PERM_EDIT_OBJ
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
@@ -131,6 +132,8 @@ class MergePersonResource(GrampsJSONEncoder, ProtectedResource):
         except MergeError as exc:
             abort_with_message(409, str(exc))
         update_usage_people()
+        # users who were the removed person are now the remaining one
+        move_person_links(get_tree_from_jwt_or_fail(), titanic_handle, phoenix_handle)
         _update_search_index(titanic_handle, phoenix_handle, "Person")
         return self.response(200, {})
 

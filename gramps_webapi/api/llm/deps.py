@@ -56,3 +56,5 @@ class AgentDeps:
     docs_url: str | None = field(default=None)
     # name and version of the app the user chats in, as sent by it
     client: str | None = field(default=None)
+    # instructions saying who in the tree the user is; None if unknown
+    user_person: str | None = field(default=None)
