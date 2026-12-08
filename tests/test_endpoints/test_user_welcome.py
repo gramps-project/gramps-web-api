@@ -32,6 +32,7 @@ from gramps_webapi.auth import add_user, user_db
 from gramps_webapi.auth.const import ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER
 from gramps_webapi.const import ENV_CONFIG_FILE, TEST_AUTH_CONFIG
 
+from ..test_i18n import german_catalog_only
 from . import BASE_URL
 
 
@@ -96,12 +97,13 @@ class TestUserWelcome(unittest.TestCase):
             BASE_URL + "/token/", json={"username": name, "password": password}
         )
 
-    def _welcome(self, as_user, user_name):
+    def _welcome(self, as_user, user_name, locale=None):
         rv = self._login(*as_user)
         self.assertEqual(rv.status_code, 200)
         return self.client.post(
             BASE_URL + f"/users/{user_name}/welcome/",
             headers={"Authorization": f"Bearer {rv.json['access_token']}"},
+            query_string={"locale": locale} if locale else None,
         )
 
     def _link(self):
@@ -176,9 +178,7 @@ class TestUserWelcome(unittest.TestCase):
         self.app.config["FRONTEND_URL"] = "https://family.example.com"
         self._welcome(("owner", "o"), "newbie")
         rv = self._page(self._link())
-        self.assertIn(
-            b'<a href="https://family.example.com">Log in</a>', rv.data
-        )
+        self.assertIn(b'<a href="https://family.example.com">Log in</a>', rv.data)
 
     def test_ordinary_reset_page_is_unchanged_but_links_to_login(self):
         self.client.post(BASE_URL + "/users/newbie/password/reset/trigger/")
@@ -186,6 +186,29 @@ class TestUserWelcome(unittest.TestCase):
         self.assertIn(b"Reset password", rv.data)
         self.assertNotIn(b"Set your password", rv.data)
         self.assertIn(b"Log in</a>", rv.data)
+
+    def test_locale(self):
+        with german_catalog_only():
+            self.assertEqual(
+                self._welcome(("owner", "o"), "newbie", locale="de").status_code, 201
+            )
+            self.assertEqual(
+                self.send_email.call_args.kwargs["subject"], "Willkommen bei Gramps Web"
+            )
+            # the page the link opens is in the language of the e-mail
+            rv = self._page(self._link())
+            self.assertIn("<h1>Lege dein Passwort fest</h1>", rv.get_data(as_text=True))
+            # even once the link has expired
+            self.app.config["WELCOME_LINK_EXPIRY_DAYS"] = -1
+            self._welcome(("owner", "o"), "newbie", locale="de")
+            rv = self._page(self._link())
+            self.assertEqual(rv.status_code, 401)
+            self.assertIn("Dieser Link ist abgelaufen", rv.get_data(as_text=True))
+
+    def test_one_day(self):
+        self.app.config["WELCOME_LINK_EXPIRY_DAYS"] = 1
+        self._welcome(("owner", "o"), "newbie")
+        self.assertIn("valid for 1 day.", self.send_email.call_args.kwargs["body"])
 
     def test_permissions(self):
         # members can't send welcome e-mails

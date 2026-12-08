@@ -77,6 +77,9 @@ coverage.xml
 # Translations
 *.mo
 *.pot
+# except the backend's own catalog, which Weblate translates and compiles
+!gramps_webapi/locale/*.pot
+!gramps_webapi/locale/*/LC_MESSAGES/*.mo
 
 # Django stuff:
 *.log
