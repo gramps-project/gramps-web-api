@@ -20,6 +20,7 @@
 """Texts for e-mails."""
 
 from gettext import gettext as _
+from html import escape
 
 EMAIL_CSS_STYLES = """
 body {
@@ -76,6 +77,17 @@ def email_confirm_email(base_url: str, user_name: str, token: str):
 
     body = email_body_confirm_email(user_name=user_name, url=url)
     body_html = email_htmlbody_confirm_email(user_name=user_name, url=url)
+    return (body, body_html)
+
+
+def email_welcome(base_url: str, user_name: str, inviter: str, token: str, days: int):
+    """Welcome e-mail text for a user created by somebody else."""
+    # the same page as for a password reset
+    url = f"""{base_url}/api/users/-/password/reset/?jwt={token}"""
+    body = email_body_welcome(user_name=user_name, inviter=inviter, url=url, days=days)
+    body_html = email_htmlbody_welcome(
+        user_name=user_name, inviter=inviter, url=url, days=days
+    )
     return (body, body_html)
 
 
@@ -237,3 +249,61 @@ def email_htmlbody_confirm_email(user_name: str, url: str) -> str:
         "descFurtherAction": descFurtherAction,
     }
     return email_htmltemplate(header, containerContent)
+
+
+def _welcome_texts(user_name: str, inviter: str, days: int) -> dict[str, str]:
+    """Return the texts shared by both versions of the welcome e-mail."""
+    return {
+        "header": _("Welcome to Gramps Web"),
+        "intro": _("%s has created an account for you on Gramps Web.") % inviter,
+        "username_line": _("Your user name: %s") % user_name,
+        "desc_expiry": _(
+            "The link can be used once and is valid for %s days. If it has "
+            'expired, use the "forgot password" link on the login page.'
+        )
+        % days,
+    }
+
+
+def email_body_welcome(user_name: str, inviter: str, url: str, days: int) -> str:
+    """Plain-text body of the welcome e-mail."""
+    texts = _welcome_texts(user_name=user_name, inviter=inviter, days=days)
+    desc_link = _(
+        "Please click on the following link, or paste this into your browser, "
+        "to choose your password:"
+    )
+    return f"""{texts["header"]}
+
+{texts["intro"]}
+{texts["username_line"]}
+
+{desc_link}
+
+{url}
+
+{texts["desc_expiry"]}
+    """
+
+
+def email_htmlbody_welcome(user_name: str, inviter: str, url: str, days: int) -> str:
+    """HTML body of the welcome e-mail."""
+    # names are free text, unlike the rest of the e-mail
+    texts = _welcome_texts(
+        user_name=escape(user_name), inviter=escape(inviter), days=days
+    )
+    container_content = """
+        <div class="header">%(header)s</div>
+        <div class="content">
+            <p>%(intro)s</p>
+            <p>%(username_line)s</p>
+            <p>%(desc_action)s</p>
+            <a href="%(url)s" class="button">%(button_label)s</a>
+            <p>%(desc_expiry)s</p>
+        </div>
+    """ % {
+        **texts,
+        "desc_action": _("Click the button below to choose your password:"),
+        "url": url,
+        "button_label": _("Choose password"),
+    }
+    return email_htmltemplate(texts["header"], container_content)

@@ -25,7 +25,14 @@ from gettext import gettext as _
 from typing import Optional, Tuple
 
 from flask import abort, current_app, jsonify, render_template, request
-from flask_jwt_extended import create_access_token, get_jwt, get_jwt_identity
+from flask_jwt_extended import (
+    create_access_token,
+    get_jwt,
+    get_jwt_identity,
+    verify_jwt_in_request,
+)
+from flask_jwt_extended.exceptions import JWTExtendedException
+from jwt.exceptions import ExpiredSignatureError, PyJWTError
 from marshmallow import Schema, validate
 from webargs import fields
 
@@ -48,6 +55,7 @@ from ...auth import (
 from ...auth.oidc_helpers import is_local_auth_disabled, is_oidc_enabled
 from ...auth.const import (
     CLAIM_LIMITED_SCOPE,
+    CLAIM_WELCOME,
     PERM_ADD_OTHER_TREE_USER,
     PERM_ADD_USER,
     PERM_DEL_OTHER_TREE_USER,
@@ -72,7 +80,11 @@ from ...auth.const import (
     SCOPE_RESET_PW,
 )
 from ...single_tree import get_single_tree_id, is_single_tree, resolve_tree_argument
-from ..auth import has_permissions, require_permissions
+from ..auth import (
+    has_permissions,
+    jwt_limited_scope_required,
+    require_permissions,
+)
 from ..blueprint import api_blueprint
 from ..ratelimiter import limiter
 from ..tasks import (
@@ -80,10 +92,12 @@ from ..tasks import (
     send_email_confirm_email,
     send_email_new_user,
     send_email_reset_password,
+    send_email_welcome,
 )
 from ..util import (
     abort_with_message,
     close_db,
+    get_config,
     get_db_handle,
     get_db_outside_request,
     get_tree_from_jwt,
@@ -957,17 +971,9 @@ class UserTriggerResetPasswordResource(Resource):
         email = details.get("email")
         if not email:
             return "", 201
-        user_id = get_guid(name=user_name)
-        token = create_access_token(
-            identity=str(user_id),
-            # the hash of the existing password is stored in the token in order
-            # to make sure the reset token can only be used once
-            additional_claims={
-                "old_hash": get_pwhash(user_name),
-                CLAIM_LIMITED_SCOPE: SCOPE_RESET_PW,
-            },
-            # password reset has to be triggered within 1h
-            expires_delta=datetime.timedelta(hours=1),
+        # password reset has to be triggered within 1h
+        token = create_reset_password_token(
+            user_name, expires_delta=datetime.timedelta(hours=1)
         )
         try:
             run_task(
@@ -981,6 +987,74 @@ class UserTriggerResetPasswordResource(Resource):
         return "", 201
 
 
+def create_reset_password_token(
+    user_name: str, expires_delta: datetime.timedelta, welcome: bool = False
+) -> str:
+    """Create a one-time token for the reset password page.
+
+    With `welcome`, the page greets a new user instead of offering a reset.
+    """
+    claims: dict[str, str | bool] = {
+        # the hash of the existing password is stored in the token in order
+        # to make sure the reset token can only be used once
+        "old_hash": get_pwhash(user_name),
+        CLAIM_LIMITED_SCOPE: SCOPE_RESET_PW,
+    }
+    if welcome:
+        claims[CLAIM_WELCOME] = True
+    return create_access_token(
+        identity=str(get_guid(name=user_name)),
+        additional_claims=claims,
+        expires_delta=expires_delta,
+    )
+
+
+class UserWelcomeResource(ProtectedResource):
+    """Resource for sending a welcome e-mail to a new user."""
+
+    def post(self, user_name: str):
+        """Send a user an e-mail with a link to choose their password.
+
+        Meant for users an owner or admin has just created. The link opens the
+        reset password page and can be used once, within the number of days
+        configured as `WELCOME_LINK_EXPIRY_DAYS`. Call again to send a new
+        link, e.g. after the first one expired.
+        """
+        abort_if_local_auth_disabled()
+        # checked before looking the user up, so that the endpoint does not
+        # reveal user names to everybody
+        require_permissions([PERM_ADD_USER])
+        try:
+            user_id = get_guid(name=user_name)
+        except ValueError:
+            abort_with_message(404, "User does not exist")
+        # the same permissions as for adding the user in the first place
+        source_tree = get_tree_from_jwt()
+        destination_tree = get_tree_id_or_none(user_id)
+        if source_tree is None or source_tree != destination_tree:
+            require_permissions([PERM_ADD_OTHER_TREE_USER])
+        abort_if_higher_role(user_id)
+        details = get_user_details(user_name)
+        assert details is not None  # for type checker
+        email = details.get("email")
+        if not email:
+            abort_with_message(422, "User has no e-mail address")
+        days = int(current_app.config["WELCOME_LINK_EXPIRY_DAYS"])
+        token = create_reset_password_token(
+            user_name, expires_delta=datetime.timedelta(days=days), welcome=True
+        )
+        own_details = get_user_details(get_name(get_jwt_identity())) or {}
+        run_task(
+            send_email_welcome,
+            email=email,
+            user_name=user_name,
+            inviter=own_details.get("full_name") or own_details.get("name") or "",
+            token=token,
+            days=days,
+        )
+        return "", 201
+
+
 class UserResetPasswordBodyArgs(Schema):
     """Body arguments for POST /users/<user_name>/reset_password/."""
 
@@ -990,9 +1064,26 @@ class UserResetPasswordBodyArgs(Schema):
     )
 
 
-class UserResetPasswordResource(LimitedScopeProtectedResource):
+def _login_url() -> str:
+    """Return where to log in: the frontend, by default served at the base URL."""
+    return get_config("FRONTEND_URL") or get_config("BASE_URL")
+
+
+def _link_error_page(title: str, message: str, status: int):
+    """Return an error page for a link from an e-mail that can't be used."""
+    page = render_template(
+        "reset_password_error.html",
+        title=title,
+        message=message,
+        login_url=_login_url(),
+    )
+    return page, status
+
+
+class UserResetPasswordResource(Resource):
     """Resource for resetting a user password."""
 
+    @jwt_limited_scope_required
     @api_blueprint.arguments(UserResetPasswordBodyArgs, location="json")
     def post(self, args):
         """Post new password."""
@@ -1017,23 +1108,43 @@ class UserResetPasswordResource(LimitedScopeProtectedResource):
         return "", 201
 
     def get(self):
-        """Reset password form."""
+        """Reset password form.
+
+        Opened from a link in an e-mail, so problems with the link are shown
+        as a page rather than as a JSON error.
+        """
         abort_if_local_auth_disabled()
-        user_id = get_jwt_identity()
+        new_link = _('Use "Forgot password" on the login page to get a new link.')
         try:
-            username = get_name(user_id)
-        except ValueError:
-            abort_with_message(401, "User not found for token ID")
+            verify_jwt_in_request()
+        except ExpiredSignatureError:
+            return _link_error_page(_("This link has expired"), new_link, 401)
+        except (JWTExtendedException, PyJWTError):
+            return _link_error_page(
+                _("This link is not valid"),
+                _("Check that you opened the whole link from the e-mail.")
+                + " "
+                + new_link,
+                422,
+            )
         claims = get_jwt()
-        if claims[CLAIM_LIMITED_SCOPE] != SCOPE_RESET_PW:
+        if claims.get(CLAIM_LIMITED_SCOPE) != SCOPE_RESET_PW:
             # This is a wrong token!
             abort_with_message(403, "Wrong token")
+        try:
+            username = get_name(get_jwt_identity())
+        except ValueError:
+            abort_with_message(401, "User not found for token ID")
         # the old PW hash is stored in the reset JWT to check if the token has
         # been used already
         if claims["old_hash"] != get_pwhash(username):
-            # the one-time token has been used before!
-            return render_template("reset_password_error.html", username=username)
-        return render_template("reset_password.html", username=username)
+            return _link_error_page(_("This link has already been used"), new_link, 409)
+        return render_template(
+            "reset_password.html",
+            username=username,
+            welcome=claims.get(CLAIM_WELCOME, False),
+            login_url=_login_url(),
+        )
 
 
 class UserConfirmEmailResource(LimitedScopeProtectedResource):

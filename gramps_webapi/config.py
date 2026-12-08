@@ -98,6 +98,7 @@ class DefaultConfig(object):
     NEW_DB_BACKEND = "sqlite"
     RATE_LIMIT_MEDIA_ARCHIVE = "1 per hour"
     REGISTRATION_DISABLED = False
+    WELCOME_LINK_EXPIRY_DAYS = 7  # validity of links in welcome e-mails
     LOG_LEVEL = "INFO"
     LLM_BASE_URL = None
     LLM_MODEL = ""

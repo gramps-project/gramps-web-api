@@ -29,11 +29,12 @@ from flask import Flask, abort, g, send_from_directory
 from flask_compress import Compress
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, verify_jwt_in_request
-from flask_jwt_extended.exceptions import WrongTokenError
+from flask_jwt_extended.exceptions import JWTExtendedException
 from gramps.gen.config import config as gramps_config
 from gramps.gen.config import set as setconfig
 from gramps.gen.db.utils import get_dbid_from_path
 from gramps.gen.errors import HandleError
+from jwt.exceptions import PyJWTError
 from PIL import Image
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -366,8 +367,10 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
             if verify_jwt_in_request(optional=True) is None:
                 # for requests without JWT, do nothing
                 return None
-        except WrongTokenError:
-            # for the refresh token endpoint, this will fail
+        except (JWTExtendedException, PyJWTError):
+            # e.g. a refresh token, or an expired or broken one: no telemetry.
+            # Endpoints check tokens themselves, and some (like the reset
+            # password page) answer bad ones in their own way
             return None
         tree_id = get_tree_from_jwt()
         if not tree_id:
