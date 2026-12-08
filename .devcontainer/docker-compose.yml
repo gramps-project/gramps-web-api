@@ -18,7 +18,8 @@ services:
       CLAUDE_CONFIG_DIR: /home/vscode/.claude
       CODEX_HOME: /home/vscode/.codex
       LANGUAGE: en
-      GRAMPSWEB_BASE_URL: http://localhost:8001
+      # the API's own URL, used in links in e-mails and for OIDC callbacks
+      GRAMPSWEB_BASE_URL: http://localhost:5555
       GRAMPSWEB_USER_DB_URI: sqlite:////workspaces/web-api/data/users.sqlite
       GRAMPSWEB_MEDIA_BASE_DIR: /workspaces/web-api/data/media
       GRAMPSWEB_SEARCH_INDEX_DB_URI: sqlite:////workspaces/web-api/data/indexdir/search_index.db
@@ -44,7 +45,8 @@ services:
       GRAMPSWEB_CELERY_CONFIG__broker_url: redis://redis:6379/0
       GRAMPSWEB_CELERY_CONFIG__result_backend: redis://redis:6379/0
       GRAMPSWEB_LOG_LEVEL: DEBUG
-      GRAMPSWEB_FRONTEND_URL: ""
+      # the Gramps Web dev server, which runs separately from the API
+      GRAMPSWEB_FRONTEND_URL: http://localhost:8001
 
   redis:
     image: valkey/valkey:alpine
