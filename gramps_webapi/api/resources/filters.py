@@ -227,20 +227,29 @@ class ConnectionPathBetween(Rule):
         # from_db reads through db, so a proxy or RestrictedDb decides who
         # the chains can go through
         graph = FamilyLinkGraph.from_db(db)
-        paths = find_connections(
+        # find_connections goes on to longer paths until it has max_results,
+        # so first find the shortest length, then search only up to it
+        shortest = find_connections(
             graph,
             person1.handle,
             person2.handle,
             # blood chains branch much less, so they can go as far as
             # 6th cousins (13 links)
             max_depth=MAX_DEPTH if blood_only else DEFAULT_MAX_DEPTH,
+            max_results=1,
+            blood_only=blood_only,
+        )
+        if not shortest:
+            return
+        paths = find_connections(
+            graph,
+            person1.handle,
+            person2.handle,
+            max_depth=len(shortest[0]) - 1,
             max_results=DEFAULT_MAX_RESULTS,
             blood_only=blood_only,
         )
-        # paths come shortest first; keep only those as short as the first
         for path in paths:
-            if len(path) > len(paths[0]):
-                break
             self.selected_handles.update(handle for handle, _ in path)
             # a sibling link skips the common parents, e.g. the grandparents
             # of two cousins
