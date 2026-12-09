@@ -30,6 +30,7 @@ from gramps.gen.db.dbconst import KEY_TO_CLASS_MAP, TXNADD, TXNDEL, TXNUPD
 from marshmallow import Schema
 from webargs import fields, validate
 
+from ...auth import get_all_user_details
 from ...auth.const import PERM_ADD_OBJ, PERM_DEL_OBJ, PERM_EDIT_OBJ, PERM_VIEW_PRIVATE
 from ...types import ResponseReturnValue
 from ..auth import require_permissions
@@ -534,11 +535,11 @@ def resolve_user_ids(names: list[str] | None) -> list[str] | None:
     if names is None:
         return None
     wanted = set(names)
-    return sorted(
-        user_id
-        for user_id, user in get_user_dict().items()
-        if user["name"] in wanted
-    )
+    # read from the auth DB, not the cached user dict: the cache is only
+    # refreshed for unknown IDs, so new or renamed names would go stale
+    tree = get_tree_from_jwt_or_fail()
+    users = get_all_user_details(tree=tree, include_guid=True)
+    return sorted(str(user["user_id"]) for user in users if user["name"] in wanted)
 
 
 def transaction_user_ids(transactions: list[Dict]) -> set[str]:

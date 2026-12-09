@@ -696,16 +696,20 @@ class DbUndoSQLWeb(DbUndoSQL):
             query.update({Connection.user_id: new_user_id}, synchronize_session=False)
 
     def get_user_ids(self) -> list[str]:
-        """Get the IDs of all users with at least one change in this tree.
-
-        A connection row is only created on the first commit, so every
-        connection stands for at least one change.
-        """
+        """Get the IDs of all users with at least one transaction in this tree."""
+        # a connection row is created on the first change, before it is
+        # committed, so one whose writes were all aborted has no transactions
+        committed = (
+            select(Transaction.id)
+            .where(Transaction.connection_id == Connection.id)
+            .exists()
+        )
         with self.session_scope() as session:
             rows = (
                 session.query(Connection.user_id)
                 .filter(Connection.tree_id == self.tree_id)
                 .filter(Connection.user_id.is_not(None))
+                .filter(committed)
                 .distinct()
                 .all()
             )

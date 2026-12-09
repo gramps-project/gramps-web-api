@@ -1150,3 +1150,24 @@ class TestTransactionHistoryResource(unittest.TestCase):
         headers = get_headers(self.client, "user", "123")
         rv = self.client.get("/api/transactions/history/users/", headers=headers)
         assert rv.status_code == 403
+
+    def test_filter_user_created_after_cache_warmed(self):
+        admin = get_headers(self.client, "admin", "123")
+        rv = self.client.post("/api/people/", json={}, headers=admin)
+        assert rv.status_code == 201
+        # resolves user names, which caches the user dict
+        rv = self.client.get("/api/transactions/history/", headers=admin)
+        assert rv.status_code == 200
+        with self.app.app_context():
+            add_user(
+                name="late",
+                password="123",
+                role=ROLE_EDITOR,
+                tree=os.path.basename(self.dirpath),
+            )
+        late = get_headers(self.client, "late", "123")
+        rv = self.client.post("/api/people/", json={}, headers=late)
+        assert rv.status_code == 201
+        rv = self.client.get("/api/transactions/history/?user=late", headers=admin)
+        assert rv.status_code == 200
+        assert [t["connection"]["user"]["name"] for t in rv.json] == ["late"]
