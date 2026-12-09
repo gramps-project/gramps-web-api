@@ -48,7 +48,7 @@ from ..util import (
 )
 from ..blueprint import api_blueprint
 from . import ProtectedResource
-from .schemas import ObjectChangeSchema, UndoTransactionSchema
+from .schemas import HistoryUserSchema, ObjectChangeSchema, UndoTransactionSchema
 from .util import etag_unchanged, reverse_transaction
 
 trans_code = {"delete": TXNDEL, "add": TXNADD, "update": TXNUPD}
@@ -114,6 +114,13 @@ class TransactionsHistoryQueryArgs(Schema):
             "description": "Transaction ID; if provided, return only transactions with an id strictly greater than this value. Unlike the timestamp-based `before`/`after` cursor, this is exact and has no floating-point precision loss. 0 means 'from the beginning'."
         },
     )
+    user = fields.DelimitedList(
+        fields.Str(validate=validate.Length(min=1)),
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Comma-delimited user names; if provided, return only transactions made by these users. Names that are not a user of this tree match nothing."
+        },
+    )
 
 
 class TransactionsHistoryResource(ProtectedResource):
@@ -127,13 +134,17 @@ class TransactionsHistoryResource(ProtectedResource):
         db_handle = get_db_handle()
         undodb = db_handle.undodb
 
+        # the ETag covers the resolved IDs: renaming a user changes what a name
+        # matches without necessarily changing the matching count
+        user_ids = resolve_user_ids(args.get("user"))
         max_id, count = undodb.get_transactions_state(
             before=args["before"],
             after=args["after"],
             before_id=args["before_id"],
             after_id=args["after_id"],
+            user_ids=user_ids,
         )
-        etag = transactions_etag(args, max_id, count)
+        etag = transactions_etag({**args, "user_ids": user_ids}, max_id, count)
         if etag_unchanged(etag):
             return transactions_response(None, count=count, etag=etag)
 
@@ -148,6 +159,7 @@ class TransactionsHistoryResource(ProtectedResource):
             after=args["after"],
             before_id=args["before_id"],
             after_id=args["after_id"],
+            user_ids=user_ids,
             known_count=count,
         )
 
@@ -204,6 +216,20 @@ class ObjectHistoryQueryArgs(Schema):
             "description": "Unix timestamp; if provided, return only changes committed after this time."
         },
     )
+    user = fields.DelimitedList(
+        fields.Str(validate=validate.Length(min=1)),
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Comma-delimited user names; if provided, return only changes made by these users. Names that are not a user of this tree match nothing."
+        },
+    )
+    change_type = fields.DelimitedList(
+        fields.Str(validate=validate.OneOf(sorted(trans_code))),
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Comma-delimited change types ('add', 'update', 'delete'); if provided, return only changes of these types."
+        },
+    )
 
 
 class ObjectHistoryResource(ProtectedResource):
@@ -219,13 +245,26 @@ class ObjectHistoryResource(ProtectedResource):
         db_handle = get_db_handle()
         undodb = db_handle.undodb
 
+        user_ids = resolve_user_ids(args.get("user"))
+        trans_types = (
+            None
+            if args.get("change_type") is None
+            else sorted({trans_code[name] for name in args["change_type"]})
+        )
         max_ts, count = undodb.get_object_changes_state(
             obj_class=obj_class,
             obj_handle=obj_handle,
             before=args["before"],
             after=args["after"],
+            user_ids=user_ids,
+            trans_types=trans_types,
         )
-        etag = transactions_etag(args, max_ts, count, obj_key=(obj_class, obj_handle))
+        etag = transactions_etag(
+            {**args, "user_ids": user_ids},
+            max_ts,
+            count,
+            obj_key=(obj_class, obj_handle),
+        )
         if etag_unchanged(etag):
             return transactions_response(None, count=count, etag=etag)
 
@@ -240,6 +279,8 @@ class ObjectHistoryResource(ProtectedResource):
             ascending=ascending,
             before=args["before"],
             after=args["after"],
+            user_ids=user_ids,
+            trans_types=trans_types,
             known_count=count,
         )
 
@@ -247,6 +288,25 @@ class ObjectHistoryResource(ProtectedResource):
         user_dict = get_user_dict(transaction_user_ids(changes))
         changes = [fix_transaction_user(change, user_dict) for change in changes]
         return transactions_response(json.dumps(changes), count=count, etag=etag)
+
+
+class TransactionHistoryUsersResource(ProtectedResource):
+    """Resource for the users that appear in the transaction history."""
+
+    @api_blueprint.response(200, HistoryUserSchema(many=True))
+    def get(self) -> Response:
+        """Return the users with at least one change in this tree's history.
+
+        Only the names already shown in the history are returned, so this is
+        available to everyone who may view the history, unlike /users/.
+        """
+        require_permissions([PERM_VIEW_PRIVATE])
+        undodb = get_db_handle().undodb
+        user_ids = undodb.get_user_ids()
+        user_dict = get_user_dict(user_ids)
+        # IDs without an account (deleted users, Gramps desktop) are skipped
+        users = [user_dict[user_id] for user_id in user_ids if user_id in user_dict]
+        return sorted(users, key=lambda user: user["name"])
 
 
 class TransactionHistoryQueryArgs(Schema):
@@ -463,6 +523,22 @@ class TransactionUndoResource(ProtectedResource):
         if isinstance(task, AsyncResult):
             return make_task_response(task)
         return task, 200
+
+
+def resolve_user_ids(names: list[str] | None) -> list[str] | None:
+    """Map user names to the IDs stored in the history, or None if unfiltered.
+
+    Only users of the current tree are considered, so names from other trees
+    match nothing, as do unknown ones.
+    """
+    if names is None:
+        return None
+    wanted = set(names)
+    return sorted(
+        user_id
+        for user_id, user in get_user_dict().items()
+        if user["name"] in wanted
+    )
 
 
 def transaction_user_ids(transactions: list[Dict]) -> set[str]:

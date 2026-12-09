@@ -695,6 +695,22 @@ class DbUndoSQLWeb(DbUndoSQL):
                 query = query.filter(Connection.tree_id == self.tree_id)
             query.update({Connection.user_id: new_user_id}, synchronize_session=False)
 
+    def get_user_ids(self) -> list[str]:
+        """Get the IDs of all users with at least one change in this tree.
+
+        A connection row is only created on the first commit, so every
+        connection stands for at least one change.
+        """
+        with self.session_scope() as session:
+            rows = (
+                session.query(Connection.user_id)
+                .filter(Connection.tree_id == self.tree_id)
+                .filter(Connection.user_id.is_not(None))
+                .distinct()
+                .all()
+            )
+            return [user_id for (user_id,) in rows]
+
     def _transactions_query(
         self,
         session: Session,
@@ -702,8 +718,13 @@ class DbUndoSQLWeb(DbUndoSQL):
         after: float | None = None,
         before_id: int | None = None,
         after_id: int | None = None,
+        user_ids: list[str] | None = None,
     ):
-        """Build the base query for this tree's transactions."""
+        """Build the base query for this tree's transactions.
+
+        `user_ids` keeps only transactions by these users; an empty list
+        matches nothing.
+        """
         query = (
             session.query(Transaction)
             .join(Transaction.connection)
@@ -717,6 +738,8 @@ class DbUndoSQLWeb(DbUndoSQL):
             query = query.filter(Transaction.id < before_id)
         if after_id is not None:
             query = query.filter(Transaction.id > after_id)
+        if user_ids is not None:
+            query = query.filter(Connection.user_id.in_(user_ids))
         return query
 
     def get_transactions_state(
@@ -725,6 +748,7 @@ class DbUndoSQLWeb(DbUndoSQL):
         after: float | None = None,
         before_id: int | None = None,
         after_id: int | None = None,
+        user_ids: list[str] | None = None,
     ) -> tuple[int | None, int]:
         """Get the highest transaction ID and the number of transactions.
 
@@ -738,6 +762,7 @@ class DbUndoSQLWeb(DbUndoSQL):
                 after=after,
                 before_id=before_id,
                 after_id=after_id,
+                user_ids=user_ids,
             )
             return query.with_entities(
                 func.max(Transaction.id), func.count(Transaction.id)
@@ -754,6 +779,7 @@ class DbUndoSQLWeb(DbUndoSQL):
         after: float | None = None,
         before_id: int | None = None,
         after_id: int | None = None,
+        user_ids: list[str] | None = None,
         known_count: int | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Get transactions as a JSONifiable list.
@@ -768,6 +794,7 @@ class DbUndoSQLWeb(DbUndoSQL):
                 after=after,
                 before_id=before_id,
                 after_id=after_id,
+                user_ids=user_ids,
             )
             count = query.count() if known_count is None else known_count
             if ascending:
@@ -809,6 +836,8 @@ class DbUndoSQLWeb(DbUndoSQL):
         obj_handle: str,
         before: float | None = None,
         after: float | None = None,
+        user_ids: list[str] | None = None,
+        trans_types: list[int] | None = None,
     ):
         """Build the base query for a single object's changes in this tree.
 
@@ -825,6 +854,10 @@ class DbUndoSQLWeb(DbUndoSQL):
             query = query.filter(Change.timestamp < int(before * 1e9))
         if after is not None:
             query = query.filter(Change.timestamp > int(after * 1e9))
+        if user_ids is not None:
+            query = query.filter(Connection.user_id.in_(user_ids))
+        if trans_types is not None:
+            query = query.filter(Change.trans_type.in_(trans_types))
         return query
 
     def get_object_changes_state(
@@ -833,6 +866,8 @@ class DbUndoSQLWeb(DbUndoSQL):
         obj_handle: str,
         before: float | None = None,
         after: float | None = None,
+        user_ids: list[str] | None = None,
+        trans_types: list[int] | None = None,
     ) -> tuple[int | None, int]:
         """Get the latest change timestamp and count for a single object.
 
@@ -841,7 +876,13 @@ class DbUndoSQLWeb(DbUndoSQL):
         """
         with self.session_scope() as session:
             query = self._object_changes_query(
-                session, obj_class, obj_handle, before=before, after=after
+                session,
+                obj_class,
+                obj_handle,
+                before=before,
+                after=after,
+                user_ids=user_ids,
+                trans_types=trans_types,
             )
             return query.with_entities(
                 func.max(Change.timestamp), func.count(Change.id)
@@ -858,6 +899,8 @@ class DbUndoSQLWeb(DbUndoSQL):
         ascending: bool = True,
         before: float | None = None,
         after: float | None = None,
+        user_ids: list[str] | None = None,
+        trans_types: list[int] | None = None,
         known_count: int | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Get a single object's own change history as a JSONifiable list.
@@ -880,7 +923,13 @@ class DbUndoSQLWeb(DbUndoSQL):
         """
         with self.session_scope() as session:
             query = self._object_changes_query(
-                session, obj_class, obj_handle, before=before, after=after
+                session,
+                obj_class,
+                obj_handle,
+                before=before,
+                after=after,
+                user_ids=user_ids,
+                trans_types=trans_types,
             )
             count = query.count() if known_count is None else known_count
             if ascending:

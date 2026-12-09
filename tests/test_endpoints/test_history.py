@@ -1027,3 +1027,126 @@ class TestTransactionHistoryResource(unittest.TestCase):
         rv = self.client.get("/api/transactions/history/", headers=headers)
         assert rv.status_code == 200
         assert rv.json[-1]["description"] == "Annuler"
+
+    def test_filter_user(self):
+        editor = get_headers(self.client, "editor", "123")
+        admin = get_headers(self.client, "admin", "123")
+        for headers in (editor, editor, admin):
+            rv = self.client.post("/api/people/", json={}, headers=headers)
+            assert rv.status_code == 201
+
+        rv = self.client.get("/api/transactions/history/?user=editor", headers=admin)
+        assert rv.status_code == 200
+        assert [t["connection"]["user"]["name"] for t in rv.json] == ["editor"] * 2
+        assert rv.headers["X-Total-Count"] == "2"
+
+        # the count is that of the filtered history, not of the page
+        rv = self.client.get(
+            "/api/transactions/history/?user=editor&page=2&pagesize=1",
+            headers=admin,
+        )
+        assert rv.status_code == 200
+        assert len(rv.json) == 1
+        assert rv.headers["X-Total-Count"] == "2"
+
+        rv = self.client.get(
+            "/api/transactions/history/?user=editor,admin", headers=admin
+        )
+        assert rv.status_code == 200
+        assert len(rv.json) == 3
+
+        # unknown names, including users of no tree at all, match nothing
+        rv = self.client.get("/api/transactions/history/?user=nobody", headers=admin)
+        assert rv.status_code == 200
+        assert rv.json == []
+        assert rv.headers["X-Total-Count"] == "0"
+
+        rv = self.client.get("/api/transactions/history/?user=", headers=admin)
+        assert rv.status_code == 422
+
+    def test_filter_user_etag(self):
+        editor = get_headers(self.client, "editor", "123")
+        admin = get_headers(self.client, "admin", "123")
+        for headers in (editor, admin):
+            rv = self.client.post("/api/people/", json={}, headers=headers)
+            assert rv.status_code == 201
+        rv = self.client.get("/api/transactions/history/", headers=admin)
+        etag = rv.headers["ETag"]
+        rv = self.client.get(
+            "/api/transactions/history/?user=editor",
+            headers={**admin, "If-None-Match": etag},
+        )
+        assert rv.status_code == 200
+        filtered_etag = rv.headers["ETag"]
+        assert filtered_etag != etag
+        rv = self.client.get(
+            "/api/transactions/history/?user=editor",
+            headers={**admin, "If-None-Match": filtered_etag},
+        )
+        assert rv.status_code == 304
+        # another user's change leaves the filtered history unchanged
+        rv = self.client.post("/api/people/", json={}, headers=admin)
+        assert rv.status_code == 201
+        rv = self.client.get(
+            "/api/transactions/history/?user=editor",
+            headers={**admin, "If-None-Match": filtered_etag},
+        )
+        assert rv.status_code == 304
+
+    def test_object_history_filters(self):
+        editor = get_headers(self.client, "editor", "123")
+        admin = get_headers(self.client, "admin", "123")
+        rv = self.client.post("/api/people/", json={}, headers=editor)
+        assert rv.status_code == 201
+        person = rv.json[0]["new"]
+        handle = person["handle"]
+        person["gramps_id"] = "updated"
+        rv = self.client.put(f"/api/people/{handle}", json=person, headers=admin)
+        assert rv.status_code == 200
+        rv = self.client.delete(f"/api/people/{handle}", headers=editor)
+        assert rv.status_code == 200
+        url = f"/api/transactions/history/objects/Person/{handle}"
+
+        def get(query):
+            rv = self.client.get(f"{url}?{query}", headers=admin)
+            assert rv.status_code == 200
+            assert rv.headers["X-Total-Count"] == str(len(rv.json))
+            return [
+                (change["trans_type"], change["connection"]["user"]["name"])
+                for change in rv.json
+            ]
+
+        assert get("change_type=update") == [(1, "admin")]
+        assert get("change_type=add,delete") == [(0, "editor"), (2, "editor")]
+        assert get("user=admin") == [(1, "admin")]
+        assert get("user=editor&change_type=delete") == [(2, "editor")]
+        assert get("user=admin&change_type=add") == []
+
+        rv = self.client.get(f"{url}?change_type=modify", headers=admin)
+        assert rv.status_code == 422
+
+    def test_history_users(self):
+        editor = get_headers(self.client, "editor", "123")
+        admin = get_headers(self.client, "admin", "123")
+        member = get_headers(self.client, "member", "123")
+        url = "/api/transactions/history/users/"
+        rv = self.client.get(url, headers=member)
+        assert rv.status_code == 200
+        assert rv.json == []
+
+        for headers in (editor, admin, editor):
+            rv = self.client.post("/api/people/", json={}, headers=headers)
+            assert rv.status_code == 201
+        # reading the history doesn't make the member appear
+        rv = self.client.get("/api/transactions/history/", headers=member)
+        assert rv.status_code == 200
+
+        rv = self.client.get(url, headers=member)
+        assert rv.status_code == 200
+        assert [user["name"] for user in rv.json] == ["admin", "editor"]
+        assert set(rv.json[0]) == {"name", "full_name"}
+
+    def test_history_users_guest_forbidden(self):
+        headers = get_headers(self.client, "user", "123")
+        rv = self.client.get("/api/transactions/history/users/", headers=headers)
+        assert rv.status_code == 403
