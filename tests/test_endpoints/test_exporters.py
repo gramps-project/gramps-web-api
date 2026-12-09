@@ -63,6 +63,24 @@ class TestExporters(unittest.TestCase):
         """Test invalid parameters and values."""
         check_invalid_semantics(self, TEST_URL + "?test=1")
 
+    def test_get_exporters_gedcom_versions_adjacent(self):
+        """Test GEDCOM 7 is listed once, right after GEDCOM 5.5.1."""
+        rv = check_success(self, TEST_URL)
+        extensions = [exporter["extension"] for exporter in rv]
+        self.assertEqual(extensions.count("ged7"), 1)
+        ged_index = extensions.index("ged")
+        self.assertEqual(extensions[ged_index + 1], "ged7")
+        self.assertEqual(rv[ged_index]["name"], "GEDCOM 5.5.1")
+        self.assertEqual(rv[ged_index + 1]["name"], "GEDCOM 7")
+
+    def test_get_exporters_gedcom7_without_gedcom(self):
+        """Test GEDCOM 7 is still listed when GEDCOM 5.5.1 is unavailable."""
+        with patch("gramps_webapi.api.export.DISABLED_EXPORTERS", ["ged"]):
+            rv = check_success(self, TEST_URL)
+        extensions = [exporter["extension"] for exporter in rv]
+        self.assertNotIn("ged", extensions)
+        self.assertEqual(extensions.count("ged7"), 1)
+
 
 class TestExportersExtension(unittest.TestCase):
     """Test cases for the /api/exporters/{extension} endpoint."""
@@ -87,6 +105,11 @@ class TestExportersExtension(unittest.TestCase):
     def test_get_exporters_extension_validate_semantics(self):
         """Test invalid parameters and values."""
         check_invalid_semantics(self, TEST_URL + "gramps?test=1")
+
+    def test_get_exporters_extension_gedcom_name(self):
+        """Test the GEDCOM exporter is named after the version it writes."""
+        rv = check_success(self, TEST_URL + "ged")
+        self.assertEqual(rv["name"], "GEDCOM 5.5.1")
 
 
 class TestExportersExtensionFile(unittest.TestCase):
