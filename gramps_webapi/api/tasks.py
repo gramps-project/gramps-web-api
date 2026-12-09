@@ -68,7 +68,12 @@ from .backup import (
 )
 from .backup_store import get_backup_store
 from .check import check_database
-from .emails import email_confirm_email, email_new_user, email_reset_pw
+from .emails import (
+    email_confirm_email,
+    email_new_user,
+    email_reset_pw,
+    email_welcome,
+)
 from .export import prepare_options, run_export
 from .media import (
     MediaHandlerS3,
@@ -244,6 +249,17 @@ def send_email_reset_password(email: str, user_name: str, token: str):
         base_url=base_url, user_name=user_name, token=token
     )
     subject = _("Reset your Gramps password")
+    send_email(subject=subject, body=body, to=[email], body_html=body_html)
+
+
+@shared_task()
+def send_email_welcome(email: str, user_name: str, inviter: str, token: str, days: int):
+    """Send a welcome e-mail to a user created by somebody else."""
+    base_url = get_config("BASE_URL").rstrip("/")
+    body, body_html = email_welcome(
+        base_url=base_url, user_name=user_name, inviter=inviter, token=token, days=days
+    )
+    subject = _("Welcome to Gramps Web")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
 
 

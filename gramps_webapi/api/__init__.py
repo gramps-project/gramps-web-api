@@ -194,6 +194,7 @@ from .resources.user import (
     UserResource,
     UsersResource,
     UserTriggerResetPasswordResource,
+    UserWelcomeResource,
 )
 from .resources.user_merge import UserMergeResource
 from .resources.verify import VerifyResource
@@ -942,6 +943,12 @@ register_endpt(
     UserTriggerResetPasswordResource,
     "/users/<string:user_name>/password/reset/trigger/",
     "trigger_reset_password",
+    tags=["Users"],
+)
+register_endpt(
+    UserWelcomeResource,
+    "/users/<string:user_name>/welcome/",
+    "user_welcome",
     tags=["Users"],
 )
 register_endpt(

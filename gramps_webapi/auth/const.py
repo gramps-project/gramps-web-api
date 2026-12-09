@@ -143,6 +143,8 @@ PERMISSIONS[ROLE_UNCONFIRMED] = set()
 # keys/values for user claims
 CLAIM_LIMITED_SCOPE = "limited_scope"
 CLAIM_TOKEN_VERSION = "token_version"
+# marks a reset password token sent to a new user in a welcome e-mail
+CLAIM_WELCOME = "welcome"
 SCOPE_RESET_PW = "reset_password"
 SCOPE_CONF_EMAIL = "confirm_email"
 SCOPE_CREATE_ADMIN = "create_admin"
