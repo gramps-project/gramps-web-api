@@ -2158,6 +2158,18 @@ class UndoTransactionSchema(_Base):
     )
 
 
+class HistoryUserSchema(_Base):
+    """A user who appears in the transaction history."""
+
+    name = fields.Str(
+        metadata={"description": "User name, as accepted by the `user` filter."},
+    )
+    full_name = fields.Str(
+        allow_none=True,
+        metadata={"description": "The user's full name."},
+    )
+
+
 class ObjectChangeSchema(_Base):
     """A single change to one object, as returned by the object history endpoint."""
 

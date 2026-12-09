@@ -276,6 +276,22 @@ class TestUndoHistory(unittest.TestCase):
         )
         assert self.db.get_person_from_handle(person_a.handle).gramps_id != "aborted"
 
+    def test_user_ids_skip_aborted_writes(self):
+        dburl = f"sqlite:///{self.db.undolog}"
+        person: Person = next(self.db.iter_people())
+        # a user whose only write is aborted still gets a connection row
+        self.db.undodb = DbUndoSQLWeb(self.db, dburl, tree_id=1, user_id="aborter")
+        with self.assertRaises(ValueError):
+            with DbTxn("Aborted change", self.db) as trans:
+                self._modify_person(person, "aborted", trans)
+                raise ValueError
+        self.db.undodb = DbUndoSQLWeb(self.db, dburl, tree_id=1, user_id="writer")
+        with DbTxn("Modify person", self.db) as trans:
+            self._modify_person(person, "modified", trans)
+        connections = self._get_history_table("connections")
+        assert {"aborter", "writer"} <= {c["user_id"] for c in connections}
+        assert self.db.undodb.get_user_ids() == ["writer"]
+
     def test_append_time_independent_of_transaction_size(self):
         undodb = self.db.get_undodb()
         record = pickle.dumps((PERSON_KEY, TXNADD, "handle", None, None), 1)

@@ -69,6 +69,7 @@ from .resources.filters import FilterResource, FiltersResource, FiltersResources
 from .resources.history import (
     ObjectHistoryResource,
     TransactionHistoryResource,
+    TransactionHistoryUsersResource,
     TransactionsHistoryResource,
     TransactionUndoResource,
 )
@@ -296,6 +297,12 @@ register_endpt(
     TransactionsHistoryResource,
     "/transactions/history/",
     "transactions_history",
+    tags=["Transactions"],
+)
+register_endpt(
+    TransactionHistoryUsersResource,
+    "/transactions/history/users/",
+    "transaction_history_users",
     tags=["Transactions"],
 )
 register_endpt(
