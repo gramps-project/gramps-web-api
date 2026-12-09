@@ -34,6 +34,7 @@ from typing import Any, Callable, Literal, Optional, TypeAlias, TypeVar, Union, 
 
 import gramps
 import gramps.gen.lib
+import gramps_gedcom7
 import jsonschema
 from celery import Task
 from flask import Response, current_app, request
@@ -78,9 +79,6 @@ from gramps.gen.utils.grampslocale import GrampsLocale
 from gramps.gen.utils.id import create_id
 from gramps.gen.utils.location import get_location_list
 from gramps.gen.utils.place import conv_lat_lon
-from gramps.gen.display.name import displayer as default_name_displayer
-
-import gramps_gedcom7
 
 from ...const import DISABLED_IMPORTERS, SEX_FEMALE, SEX_MALE, SEX_OTHER, SEX_UNKNOWN
 from ...future_gramps.relationship_path import (
@@ -91,6 +89,7 @@ from ...future_gramps.relationship_path import (
 )
 from ...types import FilenameOrPath, Handle, TransactionJson
 from ..media import get_media_handler
+from ..name_format import format_name, format_person_name
 from ..util import (
     ImportUser,
     UserTaskProgress,
@@ -209,7 +208,10 @@ def get_sex_profile(person: Person) -> str:
 
 
 def get_family_name_localized(
-    family: Family, db_handle: DbReadBase, locale: GrampsLocale = glocale
+    family: Family,
+    db_handle: DbReadBase,
+    locale: GrampsLocale = glocale,
+    name_format: Optional[str] = None,
 ) -> str:
     """
     Get a localized family name for display.
@@ -221,6 +223,7 @@ def get_family_name_localized(
         family: The Family object
         db_handle: Database handle
         locale: The locale to use for translation (default: server locale)
+        name_format: Optional Gramps name format string for the spouses' names
 
     Returns:
         A formatted family name string with proper locale translation
@@ -236,17 +239,17 @@ def get_family_name_localized(
         mother = get_person_by_handle(db_handle, mother_handle) or None
 
     if father and mother:
-        fname = default_name_displayer.display(father)
-        mname = default_name_displayer.display(mother)
+        fname = format_person_name(father, name_format)
+        mname = format_person_name(mother, name_format)
         # Use the provided locale for translation instead of server default
         return locale.translation.gettext("%(father)s and %(mother)s") % {
             "father": fname,
             "mother": mname,
         }
     if father:
-        return default_name_displayer.display(father)
+        return format_person_name(father, name_format)
     if mother:
-        return default_name_displayer.display(mother)
+        return format_person_name(mother, name_format)
     return locale.translation.gettext("unknown")
 
 
@@ -255,6 +258,7 @@ def get_participant_from_event_localized(
     event_handle: Handle,
     locale: GrampsLocale = glocale,
     all_: bool = False,
+    name_format: Optional[str] = None,
 ) -> str:
     """
     Get the participant name(s) from an event with proper locale translation.
@@ -267,6 +271,7 @@ def get_participant_from_event_localized(
         event_handle: Handle of the event
         locale: The locale to use for translation (default: server locale)
         all_: If True, return all participants; if False, add ellipsis for multiple
+        name_format: Optional Gramps name format string for participant names
 
     Returns:
         A formatted string of participant name(s)
@@ -294,11 +299,11 @@ def get_participant_from_event_localized(
             if event_handle == event_ref.ref and event_ref.get_role().is_primary():
                 if participant:
                     if all_:
-                        participant += f", {default_name_displayer.display(person)}"
+                        participant += f", {format_person_name(person, name_format)}"
                     else:
                         ellipses = True
                 else:
-                    participant = default_name_displayer.display(person)
+                    participant = format_person_name(person, name_format)
                 break
         if ellipses:
             break
@@ -317,13 +322,16 @@ def get_participant_from_event_localized(
             if event_handle == event_ref.ref and event_ref.get_role().is_family():
                 if participant:
                     if all_:
-                        participant += (
-                            f", {get_family_name_localized(family, db_handle, locale)}"
+                        family_name = get_family_name_localized(
+                            family, db_handle, locale, name_format=name_format
                         )
+                        participant += f", {family_name}"
                     else:
                         ellipses = True
                 else:
-                    participant = get_family_name_localized(family, db_handle, locale)
+                    participant = get_family_name_localized(
+                        family, db_handle, locale, name_format=name_format
+                    )
                 break
         if ellipses:
             break
@@ -502,12 +510,17 @@ def get_event_participants_profile_for_handle(
 
 
 def get_event_summary_from_object(
-    db_handle: DbReadBase, event: Event, locale: GrampsLocale = glocale
+    db_handle: DbReadBase,
+    event: Event,
+    locale: GrampsLocale = glocale,
+    name_format: Optional[str] = None,
 ):
     """Get a summary of an Event."""
     handle = event.get_handle()
     try:
-        participant = get_participant_from_event_localized(db_handle, handle, locale)
+        participant = get_participant_from_event_localized(
+            db_handle, handle, locale, name_format=name_format
+        )
     except HandleError:
         # Bad handle in database - return event type only
         participant = ""
@@ -565,7 +578,9 @@ def get_event_profile_for_object(
         "date": display_date(event.date, locale),
         "place": pd.display_event(db_handle, event),
         "place_name": get_place_name_for_event(db_handle, event),
-        "summary": get_event_summary_from_object(db_handle, event, locale=locale),
+        "summary": get_event_summary_from_object(
+            db_handle, event, locale=locale, name_format=name_format
+        ),
     }
     if role is not None:
         result["role"] = role
@@ -837,6 +852,33 @@ def get_place_profile_for_handle(
     )
 
 
+def get_person_name_profile_for_object(
+    db_handle: DbReadBase,
+    person: Person,
+    locale: GrampsLocale = glocale,
+    name_format: str | None = None,
+) -> dict[str, Any]:
+    """Get the names-only person profile, which needs no database lookups."""
+    name_displayer = NameDisplay(xlocale=locale)
+    name_displayer.set_name_format(db_handle.name_formats)
+    fmt_default = config.get("preferences.name-format")
+    name_displayer.set_default_format(fmt_default)
+    return {
+        "handle": person.handle,
+        "gramps_id": person.gramps_id,
+        "sex": get_sex_profile(person),
+        "name_given": name_displayer.display_given(person),
+        "name_surname": person.primary_name.get_surname(),
+        "name_display": format_person_name(person, name_format, name_displayer),
+        "name_suffix": person.primary_name.get_suffix(),
+        # aligned by index with person.alternate_names
+        "alternate_names_display": [
+            format_name(name, name_format, name_displayer)
+            for name in person.alternate_names
+        ],
+    }
+
+
 def get_person_profile_for_object(
     db_handle: DbReadBase,
     person: Person,
@@ -846,14 +888,18 @@ def get_person_profile_for_object(
     precision: int = 3,
 ) -> dict[str, Any]:
     """Get person profile given a Person."""
+    if args and all(arg == "name" for arg in args):
+        return get_person_name_profile_for_object(
+            db_handle, person, locale=locale, name_format=name_format
+        )
     options = []
     if "all" in args or "ratings" in args:
         options.append("ratings")
     birth, birth_event = get_birth_profile(
-        db_handle, person, args=options, locale=locale
+        db_handle, person, args=options, locale=locale, name_format=name_format
     )
     death, death_event = get_death_profile(
-        db_handle, person, args=options, locale=locale
+        db_handle, person, args=options, locale=locale, name_format=name_format
     )
     if "all" in args or "age" in args:
         options.append("age")
@@ -867,29 +913,15 @@ def get_person_profile_for_object(
                     .format(precision=precision, dlocale=locale)
                     .strip("()")
                 )
-    name_displayer = NameDisplay(xlocale=locale)
-    name_displayer.set_name_format(db_handle.name_formats)
-    fmt_default = config.get("preferences.name-format")
-    name_displayer.set_default_format(fmt_default)
-    profile = {
-        "handle": person.handle,
-        "gramps_id": person.gramps_id,
-        "sex": get_sex_profile(person),
-        "birth": birth,
-        "death": death,
-        "name_given": name_displayer.display_given(person),
-        "name_surname": person.primary_name.get_surname(),
-        "name_display": (
-            name_displayer.format_str(person.get_primary_name(), name_format)
-            if name_format
-            else name_displayer.display(person)
-        ),
-        "name_suffix": person.primary_name.get_suffix(),
-        "addresses": [
-            {"date_str": locale.date_displayer.display(address.date)}
-            for address in person.address_list
-        ],
-    }
+    profile = get_person_name_profile_for_object(
+        db_handle, person, locale=locale, name_format=name_format
+    )
+    profile["birth"] = birth
+    profile["death"] = death
+    profile["addresses"] = [
+        {"date_str": locale.date_displayer.display(address.date)}
+        for address in person.address_list
+    ]
     if "all" in args or "span" in args:
         options.append("span")
     if "all" in args or "events" in args:
@@ -985,10 +1017,10 @@ def get_family_profile_for_object(
     if "all" in args or "ratings" in args:
         options.append("ratings")
     marriage, marriage_event = get_marriage_profile(
-        db_handle, family, args=options, locale=locale
+        db_handle, family, args=options, locale=locale, name_format=name_format
     )
     divorce, divorce_event = get_divorce_profile(
-        db_handle, family, args=options, locale=locale
+        db_handle, family, args=options, locale=locale, name_format=name_format
     )
     if "all" in args or "span" in args:
         if marriage_event is not None:

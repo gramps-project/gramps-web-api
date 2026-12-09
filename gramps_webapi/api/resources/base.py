@@ -35,10 +35,11 @@ from webargs import fields, validate
 from gramps_webapi.types import ResponseReturnValue
 
 from ...auth.const import PERM_ADD_OBJ, PERM_DEL_OBJ, PERM_EDIT_OBJ
-from ...const import GRAMPS_OBJECT_PLURAL, NAME_FORMAT_REGEXP
+from ...const import GRAMPS_OBJECT_PLURAL
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
 from ..cache import request_cache_decorator
+from ..name_format import validate_name_format
 from ..tasks import (
     run_task,
     update_media_usage_task,
@@ -234,7 +235,7 @@ class GrampsObjectQueryArgs(DateFormatQueryArgs):
         },
     )
     name_format = fields.Str(
-        validate=validate.Regexp(NAME_FORMAT_REGEXP),
+        validate=validate_name_format,
         metadata={
             "description": "Format string for name display (see gramps.gen.display.name for syntax)."
         },
@@ -261,10 +262,11 @@ class GrampsObjectQueryArgs(DateFormatQueryArgs):
                 "ratings",
                 "references",
                 "participants",
+                "name",
             ]
         ),
         metadata={
-            "description": "Comma-delimited list of profile sections to include. 'self': name/sex/birth/death; 'families': family summaries; 'events': event list; 'age': age at events; 'span': elapsed time; 'ratings': citation count and confidence; 'references': referring objects; 'participants': event participants (people and families). Use 'all' for everything."
+            "description": "Comma-delimited list of profile sections to include. 'name': for people, names only, without birth/death and with no further database lookups; combined with other options, or for other objects, it acts like 'self'; 'self': name/sex/birth/death; 'families': family summaries; 'events': event list; 'age': age at events; 'span': elapsed time; 'ratings': citation count and confidence; 'references': referring objects; 'participants': event participants (people and families). Use 'all' for everything."
         },
     )
     skipkeys = fields.DelimitedList(
@@ -526,10 +528,11 @@ class GrampsObjectsQueryArgs(DateFormatQueryArgs):
                 "ratings",
                 "references",
                 "participants",
+                "name",
             ]
         ),
         metadata={
-            "description": "Comma-delimited list of profile sections to include. 'self': name/sex/birth/death; 'families': family summaries; 'events': event list; 'age': age at events; 'span': elapsed time; 'ratings': citation count and confidence; 'references': referring objects; 'participants': event participants (people and families). Use 'all' for everything."
+            "description": "Comma-delimited list of profile sections to include. 'name': for people, names only, without birth/death and with no further database lookups; combined with other options, or for other objects, it acts like 'self'; 'self': name/sex/birth/death; 'families': family summaries; 'events': event list; 'age': age at events; 'span': elapsed time; 'ratings': citation count and confidence; 'references': referring objects; 'participants': event participants (people and families). Use 'all' for everything."
         },
     )
     rules = fields.Str(
@@ -573,7 +576,7 @@ class GrampsObjectsQueryArgs(DateFormatQueryArgs):
         },
     )
     name_format = fields.Str(
-        validate=validate.Regexp(NAME_FORMAT_REGEXP),
+        validate=validate_name_format,
         metadata={
             "description": "Format string for name display (see gramps.gen.display.name for syntax)."
         },

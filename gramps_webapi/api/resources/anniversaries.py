@@ -22,7 +22,6 @@ from flask import Response, request
 from gramps.gen import filters as gramps_filters
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.db.base import DbReadBase
-from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.errors import HandleError
 from gramps.gen.lib import Date, Event, EventType, Family, Person
 from gramps.gen.lib.date import gregorian
@@ -41,6 +40,7 @@ from ...const import GRAMPS_NAMESPACES
 from ...types import Handle
 from ..blueprint import api_blueprint
 from ..cache import get_db_last_change_timestamp, request_cache
+from ..name_format import format_person_name, validate_name_format
 from ..ratelimiter import limiter
 from ..util import (
     abort_with_message,
@@ -389,7 +389,9 @@ def _collect_anniversaries(
                 if not spouses_alive:
                     continue
             if participant is None:
-                participant = get_family_name_localized(family, db_handle, locale)
+                participant = get_family_name_localized(
+                    family, db_handle, locale, name_format=args.get("name_format")
+                )
             add_reference(family, event, components, participant)
 
     for person in people:
@@ -410,7 +412,7 @@ def _collect_anniversaries(
                 if event.type == EventType.MARRIAGE or not is_living(person):
                     continue
             if participant is None:
-                participant = name_displayer.display(person)
+                participant = format_person_name(person, args.get("name_format"))
             add_reference(person, event, components, participant)
 
     event_handles = [
@@ -571,6 +573,12 @@ class AnniversariesIcsQueryArgs(DateFormatQueryArgs):
         validate=validate.Length(min=1, max=5),
         metadata={
             "description": "Language code used for calendar names and event text."
+        },
+    )
+    name_format = fields.Str(
+        validate=validate_name_format,
+        metadata={
+            "description": "Format string for participant names (see gramps.gen.display.name for syntax)."
         },
     )
 
