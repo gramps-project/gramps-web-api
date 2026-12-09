@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y \
   gir1.2-gexiv2-0.10 gir1.2-osmgpsmap-1.0 poppler-utils \
   libgirepository1.0-dev libicu-dev libopencv-dev tesseract-ocr \
   tesseract-ocr-all gir1.2-pango-1.0 \
+  fonts-noto-core fonts-noto-cjk \
   && rm -rf /var/lib/apt/lists/*
 
 RUN pip install opencv-python
