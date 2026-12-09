@@ -163,6 +163,7 @@ _RULE_TYPES: dict[tuple[str, str], dict[int, dict[str, Any]]] = {
         1: _gramps_type("repository_types", "repository_types")
     },
     ("Place", "WithinArea"): {1: _integer(0)},
+    ("Person", "ConnectionPathBetween"): {2: BOOLEAN},
     ("Media", "IsReferencedByObjectType"): {
         0: _select(
             [

@@ -66,6 +66,14 @@ from webargs import ValidationError, fields, validate
 from ...auth.const import PERM_EDIT_CUSTOM_FILTER
 from ...const import GRAMPS_NAMESPACES
 from ...dbloader import register_plugins
+from ...future_gramps.relationship_path import (
+    DEFAULT_MAX_DEPTH,
+    DEFAULT_MAX_RESULTS,
+    MAX_DEPTH,
+    FamilyLinkGraph,
+    LinkType,
+    find_connections,
+)
 from ...single_tree import is_single_tree
 from ...types import Handle
 from ..access import RestrictedDb
@@ -187,6 +195,77 @@ class IsReferencedByObjectType(GoqlRule):
         )
 
 
+class ConnectionPathBetween(Rule):
+    """Rule that matches the people on the shortest chains of family links
+    between two people.
+
+    Unlike Gramps' `RelationshipPathBetween`, which only goes through common
+    ancestors, the chains may also follow partner and sibling links, unless
+    the optional third value restricts them to blood relatives. The parents
+    two siblings on a chain share are matched too, so that a chart of the
+    matches shows how the siblings are related.
+    """
+
+    labels = ["ID:", "ID:", "Blood relatives only:"]
+    name = "Connection path between <persons>"
+    category = "Relationship filters"
+    description = (
+        f"Matches the people on the shortest chains of family links between "
+        f"two persons, and the parents of siblings on them. At most "
+        f"{DEFAULT_MAX_RESULTS} chains are used, of at most {DEFAULT_MAX_DEPTH} "
+        f"links, or {MAX_DEPTH} for blood relatives only"
+    )
+
+    def prepare(self, db: DbReadBase, user) -> None:
+        self.selected_handles: set[Handle] = set()
+        person1 = db.get_person_from_gramps_id(self.list[0])
+        person2 = db.get_person_from_gramps_id(self.list[1])
+        if person1 is None or person2 is None:
+            return
+        # the value is optional, and Gramps stores booleans as "0"/"1"
+        blood_only = len(self.list) > 2 and self.list[2] == "1"
+        # from_db reads through db, so a proxy or RestrictedDb decides who
+        # the chains can go through
+        graph = FamilyLinkGraph.from_db(db)
+        # find_connections goes on to longer paths until it has max_results,
+        # so first find the shortest length, then search only up to it
+        shortest = find_connections(
+            graph,
+            person1.handle,
+            person2.handle,
+            # blood chains branch much less, so they can go as far as
+            # 6th cousins (13 links)
+            max_depth=MAX_DEPTH if blood_only else DEFAULT_MAX_DEPTH,
+            max_results=1,
+            blood_only=blood_only,
+        )
+        if not shortest:
+            return
+        paths = find_connections(
+            graph,
+            person1.handle,
+            person2.handle,
+            max_depth=len(shortest[0]) - 1,
+            max_results=DEFAULT_MAX_RESULTS,
+            blood_only=blood_only,
+        )
+        for path in paths:
+            self.selected_handles.update(handle for handle, _ in path)
+            # a sibling link skips the common parents, e.g. the grandparents
+            # of two cousins
+            for (previous, _), (handle, link) in zip(path, path[1:]):
+                if link == LinkType.SIBLING:
+                    self.selected_handles.update(
+                        set(graph.parents(previous)) & set(graph.parents(handle))
+                    )
+
+    def reset(self) -> None:
+        self.selected_handles.clear()
+
+    def apply_to_one(self, db: DbReadBase, person: PrimaryObject) -> bool:
+        return person.handle in self.selected_handles
+
+
 class MatchesQuery(GoqlRule):
     """Rule that matches objects against a GOQL expression."""
 
@@ -229,7 +308,11 @@ _NAMESPACE_MODULES = {
 }
 
 _ADDITIONAL_RULES: dict[str, list[type[Rule]]] = {
-    "Person": [HasAssociationType, _matches_query_rule(PERSON, "People")],
+    "Person": [
+        HasAssociationType,
+        ConnectionPathBetween,
+        _matches_query_rule(PERSON, "People"),
+    ],
     "Family": [_matches_query_rule(FAMILY, "Families")],
     "Event": [_matches_query_rule(EVENT, "Events")],
     "Place": [_matches_query_rule(PLACE, "Places")],
