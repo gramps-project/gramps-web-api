@@ -27,6 +27,7 @@ import subprocess
 import tempfile
 from array import array
 from contextlib import contextmanager
+from gettext import GNUTranslations
 from pathlib import Path
 from unittest.mock import patch
 
@@ -110,6 +111,28 @@ def test_get_translation():
 @pytest.mark.parametrize("locale", [None, "", "fr", "en"])
 def test_get_translation_english(locale):
     assert get_translation(locale).gettext("Reset password") == "Reset password"
+
+
+SHIPPED_PO_FILES = sorted(
+    (REPO_ROOT / "gramps_webapi" / "locale").glob(f"*/LC_MESSAGES/{DOMAIN}.po")
+)
+
+
+@pytest.mark.skipif(shutil.which("msgfmt") is None, reason="needs GNU gettext")
+@pytest.mark.parametrize("po", SHIPPED_PO_FILES, ids=lambda p: p.parts[-3])
+def test_shipped_catalog_compiled(po, tmp_path):
+    """Each translation ships with a .mo file that matches its .po file."""
+    compiled = tmp_path / "compiled.mo"
+    subprocess.run(["msgfmt", "-o", str(compiled), str(po)], check=True)
+    # compared by content, as .mo files differ between gettext versions
+    with open(po.with_suffix(".mo"), "rb") as shipped, open(compiled, "rb") as fresh:
+        assert GNUTranslations(shipped)._catalog == GNUTranslations(fresh)._catalog
+
+
+def test_shipped_catalog_used():
+    """The server finds the shipped catalogs, with no test catalog in place."""
+    assert SHIPPED_PO_FILES
+    assert get_translation("de").gettext("Reset password") != "Reset password"
 
 
 @pytest.mark.skipif(shutil.which("xgettext") is None, reason="needs GNU gettext")
