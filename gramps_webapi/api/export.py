@@ -216,8 +216,17 @@ def get_exporters(extension: str | None = None):
             "extension": plugin.get_extension(),
             "module": plugin.get_module_name(),
         }
+        # Gramps calls this one just "GEDCOM"; next to GEDCOM 7 that would
+        # read like the newer format, so name the version it writes
+        if exporter["extension"] == "ged":
+            exporter["name"] = "GEDCOM 5.5.1"
         exporters.append(exporter)
-    if extension is None or extension == GEDCOM7_EXTENSION:
+        # keep the two GEDCOM versions next to each other in the list
+        if extension is None and plugin.get_extension() == "ged":
+            exporters.append(GEDCOM7_EXPORTER)
+    if extension == GEDCOM7_EXTENSION or (
+        extension is None and GEDCOM7_EXPORTER not in exporters
+    ):
         exporters.append(GEDCOM7_EXPORTER)
     return exporters
 
