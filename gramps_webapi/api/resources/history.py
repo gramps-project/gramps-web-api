@@ -294,7 +294,7 @@ class TransactionHistoryUsersResource(ProtectedResource):
     """Resource for the users that appear in the transaction history."""
 
     @api_blueprint.response(200, HistoryUserSchema(many=True))
-    def get(self) -> Response:
+    def get(self) -> ResponseReturnValue:
         """Return the users with at least one change in this tree's history.
 
         Only the names already shown in the history are returned, so this is
