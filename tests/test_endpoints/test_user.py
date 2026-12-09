@@ -365,6 +365,7 @@ class TestUser(unittest.TestCase):
             assert rv.status_code == 200
             page = rv.get_data(as_text=True)
             assert "<h1>Passwort zurücksetzen</h1>" in page
+            assert '<html lang="de">' in page
             # strings in the page's script are JSON, not markup
             assert 'showError("Etwas ist schiefgelaufen.")' in page
             # without a language, the e-mail and page stay in English
@@ -375,7 +376,9 @@ class TestUser(unittest.TestCase):
                 subject, _, token = self._sent_email(mock_smtp_instance)
             assert subject == "Reset your Gramps password"
             rv = self.client.get(BASE_URL + f"/users/-/password/reset/?jwt={token}")
-            assert "<h1>Reset password</h1>" in rv.get_data(as_text=True)
+            page = rv.get_data(as_text=True)
+            assert "<h1>Reset password</h1>" in page
+            assert '<html lang="en">' in page
 
     def test_reset_password_locale_invalid(self):
         rv = self.client.post(

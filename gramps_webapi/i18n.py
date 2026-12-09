@@ -50,6 +50,13 @@ def get_translation(locale: str | None) -> gettext.NullTranslations:
     return _load_translation(locale)
 
 
+def html_lang(translation: gettext.NullTranslations) -> str:
+    """Return the HTML ``lang`` value for text from a translation."""
+    # the loaded catalog's header, so a fallback such as "de_AT" to "de", or
+    # to English without a catalog, names the language actually shown
+    return translation.info().get("language", "en").replace("_", "-")
+
+
 @lru_cache(maxsize=64)
 def _load_translation(locale: str) -> gettext.NullTranslations:
     # gettext also tries the bare language, so "pt_BR" can use a "pt" catalog

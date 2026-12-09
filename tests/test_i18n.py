@@ -34,7 +34,7 @@ from unittest.mock import patch
 import pytest
 
 from gramps_webapi import i18n
-from gramps_webapi.i18n import DOMAIN, get_translation
+from gramps_webapi.i18n import DOMAIN, get_translation, html_lang
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,10 +50,11 @@ GERMAN = {
 }
 
 
-def write_mo(path: Path, messages: dict[str, str]) -> None:
+def write_mo(path: Path, messages: dict[str, str], language: str) -> None:
     """Write a gettext .mo file, so tests need no GNU gettext tools."""
     # the header declares UTF-8; without it gettext assumes ASCII
-    catalog = {"": "Content-Type: text/plain; charset=UTF-8\n", **messages}
+    header = f"Language: {language}\nContent-Type: text/plain; charset=UTF-8\n"
+    catalog = {"": header, **messages}
     keys = sorted(catalog)
     ids = strs = b""
     offsets = []
@@ -82,7 +83,9 @@ def write_mo(path: Path, messages: dict[str, str]) -> None:
 def german_catalog_only():
     """Serve only the German catalog of GERMAN, in place of the shipped ones."""
     with tempfile.TemporaryDirectory() as locale_dir:
-        write_mo(Path(locale_dir) / "de" / "LC_MESSAGES" / f"{DOMAIN}.mo", GERMAN)
+        write_mo(
+            Path(locale_dir) / "de" / "LC_MESSAGES" / f"{DOMAIN}.mo", GERMAN, "de"
+        )
         # loaded catalogs are cached by language, so start and end empty
         i18n._load_translation.cache_clear()
         try:
@@ -133,6 +136,15 @@ def test_shipped_catalog_used():
     """The server finds the shipped catalogs, with no test catalog in place."""
     assert SHIPPED_PO_FILES
     assert get_translation("de").gettext("Reset password") != "Reset password"
+
+
+@pytest.mark.parametrize(
+    "locale, lang",
+    [("pt_BR", "pt-BR"), ("de_AT", "de"), ("ko", "en"), (None, "en")],
+)
+def test_html_lang(locale, lang):
+    """Pages name the language of the catalog used, after any fallback."""
+    assert html_lang(get_translation(locale)) == lang
 
 
 @pytest.mark.skipif(shutil.which("xgettext") is None, reason="needs GNU gettext")

@@ -21,6 +21,7 @@
 """User administration resources."""
 
 import datetime
+from gettext import NullTranslations
 from typing import Callable, Optional, Tuple
 
 from flask import abort, current_app, jsonify, render_template, request
@@ -79,7 +80,7 @@ from ...auth.const import (
     SCOPE_CREATE_OWNER,
     SCOPE_RESET_PW,
 )
-from ...i18n import get_translation
+from ...i18n import get_translation, html_lang
 from ...single_tree import get_single_tree_id, is_single_tree, resolve_tree_argument
 from ..auth import (
     has_permissions,
@@ -1118,14 +1119,18 @@ def _login_url() -> str:
     return get_config("FRONTEND_URL") or get_config("BASE_URL")
 
 
-def _link_error_page(title: str, message: str, status: int, _: Callable[[str], str]):
+def _link_error_page(
+    title: str, message: str, status: int, translation: NullTranslations
+):
     """Return an error page for a link from an e-mail that can't be used."""
+    _ = translation.gettext
     page = render_template(
         "reset_password_error.html",
         title=title,
         message=message,
         login_url=_login_url(),
         login_label=_("Go to login"),
+        lang=html_lang(translation),
     )
     return page, status
 
@@ -1184,23 +1189,26 @@ class UserResetPasswordResource(Resource):
         try:
             verify_jwt_in_request()
         except ExpiredSignatureError:
-            _ = get_translation(_expired_link_locale()).gettext
+            translation = get_translation(_expired_link_locale())
+            _ = translation.gettext
             return _link_error_page(
-                _("This link has expired"), _new_link_hint(_), 401, _
+                _("This link has expired"), _new_link_hint(_), 401, translation
             )
         except (JWTExtendedException, PyJWTError):
             # a broken token has no language to read
-            _ = get_translation(None).gettext
+            translation = get_translation(None)
+            _ = translation.gettext
             return _link_error_page(
                 _("This link is not valid"),
                 _("Check that you opened the whole link from the e-mail.")
                 + " "
                 + _new_link_hint(_),
                 422,
-                _,
+                translation,
             )
         claims = get_jwt()
-        _ = get_translation(claims.get(CLAIM_LOCALE)).gettext
+        translation = get_translation(claims.get(CLAIM_LOCALE))
+        _ = translation.gettext
         if claims.get(CLAIM_LIMITED_SCOPE) != SCOPE_RESET_PW:
             # This is a wrong token!
             abort_with_message(403, "Wrong token")
@@ -1212,7 +1220,10 @@ class UserResetPasswordResource(Resource):
         # been used already
         if claims["old_hash"] != get_pwhash(username):
             return _link_error_page(
-                _("This link has already been used"), _new_link_hint(_), 409, _
+                _("This link has already been used"),
+                _new_link_hint(_),
+                409,
+                translation,
             )
         welcome = claims.get(CLAIM_WELCOME, False)
         texts = {
@@ -1237,6 +1248,7 @@ class UserResetPasswordResource(Resource):
             username=username,
             login_url=_login_url(),
             texts=texts,
+            lang=html_lang(translation),
         )
 
 
@@ -1275,10 +1287,16 @@ class UserConfirmEmailResource(LimitedScopeProtectedResource):
                 # for single-tree setups, send e-mail also to admins
                 include_admins=is_single_tree(),
             )
-        _ = get_translation(claims.get(CLAIM_LOCALE)).gettext
+        translation = get_translation(claims.get(CLAIM_LOCALE))
+        _ = translation.gettext
         title = _("E-mail address confirmation")
         message = _(
             "Thank you for confirming your e-mail address. "
             "An administrator will review your account request."
         )
-        return render_template("confirmation.html", title=title, message=message)
+        return render_template(
+            "confirmation.html",
+            title=title,
+            message=message,
+            lang=html_lang(translation),
+        )
