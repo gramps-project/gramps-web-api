@@ -21,12 +21,13 @@
 """User administration resources."""
 
 import datetime
-from gettext import gettext as _
-from typing import Optional, Tuple
+from gettext import NullTranslations
+from typing import Callable, Optional, Tuple
 
 from flask import abort, current_app, jsonify, render_template, request
 from flask_jwt_extended import (
     create_access_token,
+    decode_token,
     get_jwt,
     get_jwt_identity,
     verify_jwt_in_request,
@@ -79,6 +80,7 @@ from ...auth.const import (
     SCOPE_CREATE_OWNER,
     SCOPE_RESET_PW,
 )
+from ...i18n import get_translation, html_lang
 from ...single_tree import get_single_tree_id, is_single_tree, resolve_tree_argument
 from ..auth import (
     has_permissions,
@@ -679,6 +681,37 @@ class UserResource(UserChangeBase):
         return "", 200
 
 
+# JWT claim with the language chosen when an e-mail link was sent, so that
+# the page the link opens is shown in that language as well
+CLAIM_LOCALE = "locale"
+
+
+def email_locale_field() -> fields.Str:
+    """Return the field for the language of an e-mail sent by an endpoint."""
+    return fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1, max=5),
+        metadata={
+            "description": (
+                "Language code for the e-mail and for the page its link opens. "
+                "Without one, or for a language without translations, they "
+                "are in English."
+            )
+        },
+    )
+
+
+def locale_claims(locale: Optional[str]) -> dict:
+    """Return the JWT claims that carry the language of an e-mail link."""
+    return {CLAIM_LOCALE: locale} if locale else {}
+
+
+class EmailLocaleQueryArgs(Schema):
+    """Query arguments of endpoints that send an e-mail."""
+
+    locale = email_locale_field()
+
+
 class UserRegisterBodyArgs(Schema):
     """Body arguments for POST /users/<user_name>/register/."""
 
@@ -698,6 +731,7 @@ class UserRegisterBodyArgs(Schema):
         required=False,
         metadata={"description": "Tree ID the user belongs to."},
     )
+    locale = email_locale_field()
 
 
 def is_registration_disabled(tree: Optional[str]) -> bool:
@@ -801,6 +835,7 @@ class UserRegisterResource(Resource):
             additional_claims={
                 "email": args["email"],
                 CLAIM_LIMITED_SCOPE: SCOPE_CONF_EMAIL,
+                **locale_claims(args["locale"]),
             },
             # link does not expire
             expires_delta=False,
@@ -810,6 +845,7 @@ class UserRegisterResource(Resource):
             email=args["email"],
             user_name=user_name,
             token=token,
+            locale=args["locale"],
         )
         return "", 201
 
@@ -960,7 +996,8 @@ class UserTriggerResetPasswordResource(Resource):
     """Resource for obtaining a one-time JWT for password reset."""
 
     @limiter.limit("1/second")
-    def post(self, user_name):
+    @api_blueprint.arguments(EmailLocaleQueryArgs, location="query")
+    def post(self, args, user_name):
         """Post username to initiate the password reset."""
         abort_if_local_auth_disabled()
         if user_name == "-":
@@ -973,7 +1010,9 @@ class UserTriggerResetPasswordResource(Resource):
             return "", 201
         # password reset has to be triggered within 1h
         token = create_reset_password_token(
-            user_name, expires_delta=datetime.timedelta(hours=1)
+            user_name,
+            expires_delta=datetime.timedelta(hours=1),
+            locale=args["locale"],
         )
         try:
             run_task(
@@ -981,6 +1020,7 @@ class UserTriggerResetPasswordResource(Resource):
                 email=email,
                 user_name=user_name,
                 token=token,
+                locale=args["locale"],
             )
         except ValueError:
             abort_with_message(500, "Error while trying to send e-mail")
@@ -988,11 +1028,15 @@ class UserTriggerResetPasswordResource(Resource):
 
 
 def create_reset_password_token(
-    user_name: str, expires_delta: datetime.timedelta, welcome: bool = False
+    user_name: str,
+    expires_delta: datetime.timedelta,
+    welcome: bool = False,
+    locale: Optional[str] = None,
 ) -> str:
     """Create a one-time token for the reset password page.
 
     With `welcome`, the page greets a new user instead of offering a reset.
+    With `locale`, the page is shown in that language.
     """
     claims: dict[str, str | bool] = {
         # the hash of the existing password is stored in the token in order
@@ -1002,6 +1046,7 @@ def create_reset_password_token(
     }
     if welcome:
         claims[CLAIM_WELCOME] = True
+    claims.update(locale_claims(locale))
     return create_access_token(
         identity=str(get_guid(name=user_name)),
         additional_claims=claims,
@@ -1012,7 +1057,8 @@ def create_reset_password_token(
 class UserWelcomeResource(ProtectedResource):
     """Resource for sending a welcome e-mail to a new user."""
 
-    def post(self, user_name: str):
+    @api_blueprint.arguments(EmailLocaleQueryArgs, location="query")
+    def post(self, args, user_name: str):
         """Send a user an e-mail with a link to choose their password.
 
         Meant for users an owner or admin has just created. The link opens the
@@ -1041,7 +1087,10 @@ class UserWelcomeResource(ProtectedResource):
             abort_with_message(422, "User has no e-mail address")
         days = int(current_app.config["WELCOME_LINK_EXPIRY_DAYS"])
         token = create_reset_password_token(
-            user_name, expires_delta=datetime.timedelta(days=days), welcome=True
+            user_name,
+            expires_delta=datetime.timedelta(days=days),
+            welcome=True,
+            locale=args["locale"],
         )
         own_details = get_user_details(get_name(get_jwt_identity())) or {}
         run_task(
@@ -1051,6 +1100,7 @@ class UserWelcomeResource(ProtectedResource):
             inviter=own_details.get("full_name") or own_details.get("name") or "",
             token=token,
             days=days,
+            locale=args["locale"],
         )
         return "", 201
 
@@ -1069,15 +1119,37 @@ def _login_url() -> str:
     return get_config("FRONTEND_URL") or get_config("BASE_URL")
 
 
-def _link_error_page(title: str, message: str, status: int):
+def _link_error_page(
+    title: str, message: str, status: int, translation: NullTranslations
+):
     """Return an error page for a link from an e-mail that can't be used."""
+    _ = translation.gettext
     page = render_template(
         "reset_password_error.html",
         title=title,
         message=message,
         login_url=_login_url(),
+        login_label=_("Go to login"),
+        lang=html_lang(translation),
     )
     return page, status
+
+
+def _new_link_hint(_: Callable[[str], str]) -> str:
+    """Return how to get a new link, for the error pages."""
+    return _('Use "Forgot password" on the login page to get a new link.')
+
+
+def _expired_link_locale() -> Optional[str]:
+    """Return the language stored in the expired token of the request."""
+    token = request.args.get(current_app.config["JWT_QUERY_STRING_NAME"])
+    if not token:
+        return None
+    # only the expiry failed, so the signature is still checked here
+    try:
+        return decode_token(token, allow_expired=True).get(CLAIM_LOCALE)
+    except (JWTExtendedException, PyJWTError):
+        return None
 
 
 class UserResetPasswordResource(Resource):
@@ -1114,20 +1186,29 @@ class UserResetPasswordResource(Resource):
         as a page rather than as a JSON error.
         """
         abort_if_local_auth_disabled()
-        new_link = _('Use "Forgot password" on the login page to get a new link.')
         try:
             verify_jwt_in_request()
         except ExpiredSignatureError:
-            return _link_error_page(_("This link has expired"), new_link, 401)
+            translation = get_translation(_expired_link_locale())
+            _ = translation.gettext
+            return _link_error_page(
+                _("This link has expired"), _new_link_hint(_), 401, translation
+            )
         except (JWTExtendedException, PyJWTError):
+            # a broken token has no language to read
+            translation = get_translation(None)
+            _ = translation.gettext
             return _link_error_page(
                 _("This link is not valid"),
                 _("Check that you opened the whole link from the e-mail.")
                 + " "
-                + new_link,
+                + _new_link_hint(_),
                 422,
+                translation,
             )
         claims = get_jwt()
+        translation = get_translation(claims.get(CLAIM_LOCALE))
+        _ = translation.gettext
         if claims.get(CLAIM_LIMITED_SCOPE) != SCOPE_RESET_PW:
             # This is a wrong token!
             abort_with_message(403, "Wrong token")
@@ -1138,12 +1219,36 @@ class UserResetPasswordResource(Resource):
         # the old PW hash is stored in the reset JWT to check if the token has
         # been used already
         if claims["old_hash"] != get_pwhash(username):
-            return _link_error_page(_("This link has already been used"), new_link, 409)
+            return _link_error_page(
+                _("This link has already been used"),
+                _new_link_hint(_),
+                409,
+                translation,
+            )
+        welcome = claims.get(CLAIM_WELCOME, False)
+        texts = {
+            "title": _("Set your password") if welcome else _("Reset password"),
+            "new_password": _("New password"),
+            "repeat_password": _("Repeat password"),
+            "save": _("Save password"),
+            "success": (
+                _("Your password has been set")
+                if welcome
+                else _("Your password has been changed")
+            ),
+            "log_in": _("Log in"),
+            "error_mismatch": _("The passwords do not match."),
+            "error_not_accepted": _("This password is not accepted."),
+            "error_expired": _("This link has expired."),
+            "error_used": _("This link has already been used."),
+            "error_unexpected": _("Something went wrong. Please try again."),
+        }
         return render_template(
             "reset_password.html",
             username=username,
-            welcome=claims.get(CLAIM_WELCOME, False),
             login_url=_login_url(),
+            texts=texts,
+            lang=html_lang(translation),
         )
 
 
@@ -1182,9 +1287,16 @@ class UserConfirmEmailResource(LimitedScopeProtectedResource):
                 # for single-tree setups, send e-mail also to admins
                 include_admins=is_single_tree(),
             )
+        translation = get_translation(claims.get(CLAIM_LOCALE))
+        _ = translation.gettext
         title = _("E-mail address confirmation")
         message = _(
             "Thank you for confirming your e-mail address. "
             "An administrator will review your account request."
         )
-        return render_template("confirmation.html", title=title, message=message)
+        return render_template(
+            "confirmation.html",
+            title=title,
+            message=message,
+            lang=html_lang(translation),
+        )

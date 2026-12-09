@@ -1,0 +1,266 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Gramps Web API\n"
+"Report-Msgid-Bugs-To: https://github.com/gramps-project/gramps-web-api/"
+"issues\n"
+"POT-Creation-Date: 2026-12-09 07:21+0000\n"
+"PO-Revision-Date: 2026-12-09 00:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: sk\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=((n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2);\n"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "A new user registered at %s."
+msgstr "Na %s sa zaregistroval nový používateľ."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please review this user registration and assign a role to enable access:"
+msgstr ""
+"Skontrolujte, prosím, túto registráciu a priraďte rolu na povolenie prístupu:"
+
+#: gramps_webapi/api/emails.py
+msgid "User name"
+msgstr "Používateľské meno"
+
+#: gramps_webapi/api/emails.py
+msgid "Full name"
+msgstr "Celé meno"
+
+#: gramps_webapi/api/emails.py
+msgid "E-mail"
+msgstr "E-mail"
+
+#: gramps_webapi/api/emails.py
+msgid "Reset Your Password"
+msgstr "Obnovte si heslo"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "Hi %s,"
+msgstr "Dobrý deň, %s,"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"You are receiving this e-mail because you (or someone else) have requested "
+"the reset of the password for your account."
+msgstr ""
+"Tento e-mail ste dostali, pretože ste vy (alebo niekto iný) požiadali o "
+"obnovenie hesla k vášmu účtu."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser to "
+"complete the process:"
+msgstr ""
+"Kliknite, prosím, na nasledujúci odkaz alebo ho vložte do prehliadača a "
+"dokončite tak celý postup:"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"If you did not request a password reset, please ignore this email and your "
+"password will remain unchanged."
+msgstr ""
+"Ak ste o obnovenie hesla nežiadali, tento e-mail ignorujte a vaše heslo "
+"zostane nezmenené."
+
+#: gramps_webapi/api/emails.py
+msgid "Click the button below to set a new password:"
+msgstr "Kliknutím na tlačidlo nižšie nastavíte nové heslo:"
+
+#: gramps_webapi/api/emails.py
+msgid "Reset Password"
+msgstr "Obnoviť heslo"
+
+#: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
+msgid "Confirm your e-mail address"
+msgstr "Potvrďte svoju e-mailovú adresu"
+
+#: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
+msgid "Welcome to Gramps Web"
+msgstr "Vitajte na webe Gramps"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser to "
+"confirm your email address."
+msgstr ""
+"Kliknite, prosím, na nasledujúci odkaz alebo ho vložte do prehliadača a "
+"potvrďte tak svoju e-mailovú adresu."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"You will be able to log on once a tree owner reviews and approves your "
+"account."
+msgstr ""
+"Prihlásiť sa budete môcť, keď váš účet skontroluje a schváli vlastník "
+"rodokmeňa."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Thank you for registering! Please confirm your email address by clicking the "
+"button below:"
+msgstr ""
+"Ďakujeme za registráciu! Potvrďte, prosím, svoju e-mailovú adresu kliknutím "
+"na tlačidlo nižšie:"
+
+#: gramps_webapi/api/emails.py
+msgid "Confirm Email"
+msgstr "Potvrdiť e-mail"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "%s has created an account for you on Gramps Web."
+msgstr "%s pre vás vytvoril(a) účet na Gramps Web."
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "Your user name: %s"
+msgstr "Vaše používateľské meno: %s"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid ""
+"The link can be used once and is valid for %s day. If it has expired, use "
+"the \"forgot password\" link on the login page."
+msgid_plural ""
+"The link can be used once and is valid for %s days. If it has expired, use "
+"the \"forgot password\" link on the login page."
+msgstr[0] ""
+"Odkaz možno použiť raz a je platný %s deň. Ak jeho platnosť vypršala, "
+"použite na prihlasovacej stránke odkaz „Stratené heslo?“."
+msgstr[1] ""
+"Odkaz možno použiť raz a je platný %s dni. Ak jeho platnosť vypršala, "
+"použite na prihlasovacej stránke odkaz „Stratené heslo?“."
+msgstr[2] ""
+"Odkaz možno použiť raz a je platný %s dní. Ak jeho platnosť vypršala, "
+"použite na prihlasovacej stránke odkaz „Stratené heslo?“."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser, to "
+"choose your password:"
+msgstr ""
+"Kliknite, prosím, na nasledujúci odkaz alebo ho vložte do prehliadača a "
+"zvoľte si heslo:"
+
+#: gramps_webapi/api/emails.py
+msgid "Click the button below to choose your password:"
+msgstr "Kliknutím na tlačidlo nižšie si zvolíte heslo:"
+
+#: gramps_webapi/api/emails.py
+msgid "Choose password"
+msgstr "Zvoliť heslo"
+
+#: gramps_webapi/api/resources/oidc.py
+msgid "Account Under Review"
+msgstr "Účet čaká na schválenie"
+
+#: gramps_webapi/api/resources/oidc.py
+msgid ""
+"Your account has been created successfully. An administrator will review "
+"your account request and activate it shortly."
+msgstr ""
+"Váš účet bol úspešne vytvorený. Administrátor skontroluje vašu žiadosť a "
+"účet čoskoro aktivuje."
+
+#: gramps_webapi/api/resources/user.py
+msgid "Go to login"
+msgstr "Prejsť na prihlásenie"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Use \"Forgot password\" on the login page to get a new link."
+msgstr "Nový odkaz získate pomocou „Stratené heslo?“ na prihlasovacej stránke."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has expired"
+msgstr "Platnosť tohto odkazu vypršala"
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link is not valid"
+msgstr "Tento odkaz nie je platný"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Check that you opened the whole link from the e-mail."
+msgstr "Skontrolujte, či ste otvorili celý odkaz z e-mailu."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has already been used"
+msgstr "Tento odkaz už bol použitý"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Reset password"
+msgstr "Obnoviť heslo"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Set your password"
+msgstr "Nastavte si heslo"
+
+#: gramps_webapi/api/resources/user.py
+msgid "New password"
+msgstr "Nové heslo"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Repeat password"
+msgstr "Zopakujte heslo"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Save password"
+msgstr "Uložiť heslo"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Your password has been set"
+msgstr "Vaše heslo bolo nastavené"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Your password has been changed"
+msgstr "Vaše heslo bolo zmenené"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Log in"
+msgstr "Prihlásiť sa"
+
+#: gramps_webapi/api/resources/user.py
+msgid "The passwords do not match."
+msgstr "Heslá sa nezhodujú."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This password is not accepted."
+msgstr "Toto heslo nie je možné použiť."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has expired."
+msgstr "Platnosť tohto odkazu vypršala."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has already been used."
+msgstr "Tento odkaz už bol použitý."
+
+#: gramps_webapi/api/resources/user.py
+msgid "Something went wrong. Please try again."
+msgstr "Niečo sa pokazilo. Skúste to, prosím, znova."
+
+#: gramps_webapi/api/resources/user.py
+msgid "E-mail address confirmation"
+msgstr "Potvrdenie e-mailovej adresy"
+
+#: gramps_webapi/api/resources/user.py
+msgid ""
+"Thank you for confirming your e-mail address. An administrator will review "
+"your account request."
+msgstr ""
+"Ďakujeme za potvrdenie e-mailovej adresy. Administrátor skontroluje vašu "
+"žiadosť o účet."
+
+#: gramps_webapi/api/tasks.py
+msgid "Reset your Gramps password"
+msgstr "Obnovte si heslo do Gramps"
+
+#: gramps_webapi/api/tasks.py
+msgid "New registered user"
+msgstr "Nový registrovaný používateľ"

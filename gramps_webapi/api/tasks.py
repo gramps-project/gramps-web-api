@@ -25,7 +25,6 @@ import os
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
-from gettext import gettext as _
 from http import HTTPStatus
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -44,6 +43,7 @@ from gramps_webapi.api.search.indexer import SearchIndexer
 
 from ..auth import TaskTree, get_owner_emails, user_db
 from ..const import GRAMPS_OBJECT_PLURAL
+from ..i18n import get_translation
 from ..undodb import migrate as migrate_undodb
 from ..util.task_state import (
     LOCK_BACKUP,
@@ -242,33 +242,52 @@ def clip_progress(x: float) -> float:
 
 
 @shared_task()
-def send_email_reset_password(email: str, user_name: str, token: str):
+def send_email_reset_password(
+    email: str, user_name: str, token: str, locale: Optional[str] = None
+):
     """Send an email for password reset."""
+    _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
     body, body_html = email_reset_pw(
-        base_url=base_url, user_name=user_name, token=token
+        base_url=base_url, user_name=user_name, token=token, locale=locale
     )
     subject = _("Reset your Gramps password")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
 
 
 @shared_task()
-def send_email_welcome(email: str, user_name: str, inviter: str, token: str, days: int):
+def send_email_welcome(
+    email: str,
+    user_name: str,
+    inviter: str,
+    token: str,
+    days: int,
+    locale: Optional[str] = None,
+):
     """Send a welcome e-mail to a user created by somebody else."""
+    _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
     body, body_html = email_welcome(
-        base_url=base_url, user_name=user_name, inviter=inviter, token=token, days=days
+        base_url=base_url,
+        user_name=user_name,
+        inviter=inviter,
+        token=token,
+        days=days,
+        locale=locale,
     )
     subject = _("Welcome to Gramps Web")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
 
 
 @shared_task()
-def send_email_confirm_email(email: str, user_name: str, token: str):
+def send_email_confirm_email(
+    email: str, user_name: str, token: str, locale: Optional[str] = None
+):
     """Send an email to confirm an e-mail address."""
+    _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
     body, body_html = email_confirm_email(
-        base_url=base_url, user_name=user_name, token=token
+        base_url=base_url, user_name=user_name, token=token, locale=locale
     )
     subject = _("Confirm your e-mail address")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
@@ -288,6 +307,8 @@ def send_email_new_user(
     `include_treeless` is ignored and only accepted for tasks queued by an
     earlier version: get_owner_emails() decides that by itself now.
     """
+    # the owners' languages are unknown, so this e-mail stays in English
+    _ = get_translation(None).gettext
     base_url = get_config("BASE_URL").rstrip("/")
     body = email_new_user(
         base_url=base_url, username=username, fullname=fullname, email=email

@@ -1,0 +1,263 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Gramps Web API\n"
+"Report-Msgid-Bugs-To: https://github.com/gramps-project/gramps-web-api/"
+"issues\n"
+"POT-Creation-Date: 2026-12-09 07:21+0000\n"
+"PO-Revision-Date: 2026-12-09 00:00+0000\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "A new user registered at %s."
+msgstr "Um novo usuário se registrou em %s."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please review this user registration and assign a role to enable access:"
+msgstr ""
+"Revise este registro de usuário e atribua uma função para liberar o acesso:"
+
+#: gramps_webapi/api/emails.py
+msgid "User name"
+msgstr "Nome de usuário"
+
+#: gramps_webapi/api/emails.py
+msgid "Full name"
+msgstr "Nome completo"
+
+#: gramps_webapi/api/emails.py
+msgid "E-mail"
+msgstr "E-mail"
+
+#: gramps_webapi/api/emails.py
+msgid "Reset Your Password"
+msgstr "Redefina sua senha"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "Hi %s,"
+msgstr "Olá %s,"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"You are receiving this e-mail because you (or someone else) have requested "
+"the reset of the password for your account."
+msgstr ""
+"Você está recebendo este e-mail porque você (ou outra pessoa) solicitou a "
+"redefinição da senha da sua conta."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser to "
+"complete the process:"
+msgstr ""
+"Clique no link a seguir ou cole-o no seu navegador para concluir o processo:"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"If you did not request a password reset, please ignore this email and your "
+"password will remain unchanged."
+msgstr ""
+"Se você não solicitou a redefinição de senha, ignore este e-mail e sua senha "
+"permanecerá inalterada."
+
+#: gramps_webapi/api/emails.py
+msgid "Click the button below to set a new password:"
+msgstr "Clique no botão abaixo para definir uma nova senha:"
+
+#: gramps_webapi/api/emails.py
+msgid "Reset Password"
+msgstr "Redefinir senha"
+
+#: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
+msgid "Confirm your e-mail address"
+msgstr "Confirme seu endereço de e-mail"
+
+#: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
+msgid "Welcome to Gramps Web"
+msgstr "Bem-vindo(a) ao Gramps Web"
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser to "
+"confirm your email address."
+msgstr ""
+"Clique no link a seguir ou cole-o no seu navegador para confirmar seu "
+"endereço de e-mail."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"You will be able to log on once a tree owner reviews and approves your "
+"account."
+msgstr ""
+"Você poderá entrar assim que um proprietário da árvore revisar e aprovar sua "
+"conta."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Thank you for registering! Please confirm your email address by clicking the "
+"button below:"
+msgstr ""
+"Obrigado por se registrar! Confirme seu endereço de e-mail clicando no botão "
+"abaixo:"
+
+#: gramps_webapi/api/emails.py
+msgid "Confirm Email"
+msgstr "Confirmar e-mail"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "%s has created an account for you on Gramps Web."
+msgstr "%s criou uma conta para você no Gramps Web."
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid "Your user name: %s"
+msgstr "Seu nome de usuário: %s"
+
+#: gramps_webapi/api/emails.py
+#, python-format
+msgid ""
+"The link can be used once and is valid for %s day. If it has expired, use "
+"the \"forgot password\" link on the login page."
+msgid_plural ""
+"The link can be used once and is valid for %s days. If it has expired, use "
+"the \"forgot password\" link on the login page."
+msgstr[0] ""
+"O link pode ser usado uma única vez e é válido por %s dia. Se ele tiver "
+"expirado, use o link \"Esqueceu sua senha?\" na página de início de sessão."
+msgstr[1] ""
+"O link pode ser usado uma única vez e é válido por %s dias. Se ele tiver "
+"expirado, use o link \"Esqueceu sua senha?\" na página de início de sessão."
+
+#: gramps_webapi/api/emails.py
+msgid ""
+"Please click on the following link, or paste this into your browser, to "
+"choose your password:"
+msgstr ""
+"Clique no link a seguir ou cole-o no seu navegador para escolher sua senha:"
+
+#: gramps_webapi/api/emails.py
+msgid "Click the button below to choose your password:"
+msgstr "Clique no botão abaixo para escolher sua senha:"
+
+#: gramps_webapi/api/emails.py
+msgid "Choose password"
+msgstr "Escolher senha"
+
+#: gramps_webapi/api/resources/oidc.py
+msgid "Account Under Review"
+msgstr "Conta em análise"
+
+#: gramps_webapi/api/resources/oidc.py
+msgid ""
+"Your account has been created successfully. An administrator will review "
+"your account request and activate it shortly."
+msgstr ""
+"Sua conta foi criada com sucesso. Um administrador analisará sua solicitação "
+"e ativará a conta em breve."
+
+#: gramps_webapi/api/resources/user.py
+msgid "Go to login"
+msgstr "Ir para o início de sessão"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Use \"Forgot password\" on the login page to get a new link."
+msgstr ""
+"Use \"Esqueceu sua senha?\" na página de início de sessão para obter um novo "
+"link."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has expired"
+msgstr "Este link expirou"
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link is not valid"
+msgstr "Este link não é válido"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Check that you opened the whole link from the e-mail."
+msgstr "Verifique se você abriu o link completo do e-mail."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has already been used"
+msgstr "Este link já foi usado"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Reset password"
+msgstr "Redefinir senha"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Set your password"
+msgstr "Defina sua senha"
+
+#: gramps_webapi/api/resources/user.py
+msgid "New password"
+msgstr "Nova senha"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Repeat password"
+msgstr "Repita a senha"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Save password"
+msgstr "Salvar senha"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Your password has been set"
+msgstr "Sua senha foi definida"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Your password has been changed"
+msgstr "Sua senha foi alterada"
+
+#: gramps_webapi/api/resources/user.py
+msgid "Log in"
+msgstr "Iniciar sessão"
+
+#: gramps_webapi/api/resources/user.py
+msgid "The passwords do not match."
+msgstr "As senhas não coincidem."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This password is not accepted."
+msgstr "Esta senha não é aceita."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has expired."
+msgstr "Este link expirou."
+
+#: gramps_webapi/api/resources/user.py
+msgid "This link has already been used."
+msgstr "Este link já foi usado."
+
+#: gramps_webapi/api/resources/user.py
+msgid "Something went wrong. Please try again."
+msgstr "Algo deu errado. Tente novamente."
+
+#: gramps_webapi/api/resources/user.py
+msgid "E-mail address confirmation"
+msgstr "Confirmação do endereço de e-mail"
+
+#: gramps_webapi/api/resources/user.py
+msgid ""
+"Thank you for confirming your e-mail address. An administrator will review "
+"your account request."
+msgstr ""
+"Obrigado por confirmar seu endereço de e-mail. Um administrador analisará "
+"sua solicitação de conta."
+
+#: gramps_webapi/api/tasks.py
+msgid "Reset your Gramps password"
+msgstr "Redefina sua senha do Gramps"
+
+#: gramps_webapi/api/tasks.py
+msgid "New registered user"
+msgstr "Novo usuário registrado"

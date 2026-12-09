@@ -25,7 +25,6 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
-from gettext import gettext as _
 from urllib.parse import urlencode, urlsplit
 
 from flask import (
@@ -55,6 +54,7 @@ from ...auth.oidc import (
 )
 from ...auth.const import PERM_EDIT_OWN_USER
 from ...auth.oidc_helpers import is_local_auth_disabled, is_oidc_enabled
+from ...i18n import get_translation
 from ...single_tree import is_single_tree, resolve_tree_argument
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
@@ -704,6 +704,8 @@ class OIDCCallbackResource(Resource):
                 if app_redirect:
                     return _app_error_redirect(app_redirect, "account_not_active")
                 # User account is disabled - show confirmation page like local registration
+                # The provider's redirect carries no language, so this stays English.
+                _ = get_translation(None).gettext
                 title = _("Account Under Review")
                 message = _(
                     "Your account has been created successfully. "

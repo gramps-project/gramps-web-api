@@ -59,6 +59,7 @@ from gramps_webapi.auth.const import (
 from gramps_webapi.const import ENV_CONFIG_FILE, TEST_AUTH_CONFIG
 from gramps_webapi.dbmanager import WebDbManager
 
+from ..test_i18n import german_catalog_only
 from . import BASE_URL
 from .util import fetch_header
 
@@ -340,6 +341,77 @@ class TestUser(unittest.TestCase):
             BASE_URL + "/token/", json={"username": "user", "password": "789"}
         )
         assert rv.status_code == 200
+
+    def _sent_email(self, mock_smtp_instance):
+        """Return subject, plain text body and link token of the sent e-mail."""
+        mock_smtp_instance.send_message.assert_called_once()
+        msg = mock_smtp_instance.send_message.call_args[0][0]
+        body = msg.get_body(preferencelist=("plain",)).get_content()
+        token = re.search(r"jwt=([\w.-]+)", body).group(1)
+        return msg["Subject"], body, token
+
+    def test_reset_password_locale(self):
+        with german_catalog_only():
+            with patch("gramps_webapi.api.util.smtplib.SMTP_SSL") as mock_smtp:
+                mock_smtp.return_value = mock_smtp_instance = MagicMock()
+                rv = self.client.post(
+                    BASE_URL + "/users/user/password/reset/trigger/?locale=de"
+                )
+                assert rv.status_code == 201
+                subject, _, token = self._sent_email(mock_smtp_instance)
+            assert subject == "Setze dein Gramps-Passwort zurück"
+            # the page the link opens is in the language of the e-mail
+            rv = self.client.get(BASE_URL + f"/users/-/password/reset/?jwt={token}")
+            assert rv.status_code == 200
+            page = rv.get_data(as_text=True)
+            assert "<h1>Passwort zurücksetzen</h1>" in page
+            assert '<html lang="de">' in page
+            # strings in the page's script are JSON, not markup
+            assert 'showError("Etwas ist schiefgelaufen.")' in page
+            # without a language, the e-mail and page stay in English
+            with patch("gramps_webapi.api.util.smtplib.SMTP_SSL") as mock_smtp:
+                mock_smtp.return_value = mock_smtp_instance = MagicMock()
+                rv = self.client.post(BASE_URL + "/users/user/password/reset/trigger/")
+                assert rv.status_code == 201
+                subject, _, token = self._sent_email(mock_smtp_instance)
+            assert subject == "Reset your Gramps password"
+            rv = self.client.get(BASE_URL + f"/users/-/password/reset/?jwt={token}")
+            page = rv.get_data(as_text=True)
+            assert "<h1>Reset password</h1>" in page
+            assert '<html lang="en">' in page
+
+    def test_reset_password_locale_invalid(self):
+        rv = self.client.post(
+            BASE_URL + "/users/user/password/reset/trigger/?locale=toolong"
+        )
+        assert rv.status_code == 422
+
+    def test_register_user_locale(self):
+        body = {
+            "email": "new_5@example.com",
+            "full_name": "New Name",
+            "password": "abc",
+            "tree": self.tree,
+            "locale": "de",
+        }
+        with german_catalog_only():
+            with patch("gramps_webapi.api.util.smtplib.SMTP_SSL") as mock_smtp:
+                mock_smtp.return_value = mock_smtp_instance = MagicMock()
+                rv = self.client.post(
+                    BASE_URL + "/users/new_user_5/register/", json=body
+                )
+                assert rv.status_code == 201
+                subject, _, token = self._sent_email(mock_smtp_instance)
+            assert subject == "Bestätige deine E-Mail-Adresse"
+            with patch("gramps_webapi.api.util.smtplib.SMTP_SSL") as mock_smtp:
+                mock_smtp.return_value = mock_smtp_instance = MagicMock()
+                rv = self.client.get(BASE_URL + f"/users/-/email/confirm/?jwt={token}")
+                assert rv.status_code == 200
+                assert "Bestätigung der E-Mail-Adresse" in rv.get_data(as_text=True)
+                # the owners' notification does not use the new user's language
+                mock_smtp_instance.send_message.assert_called_once()
+                msg = mock_smtp_instance.send_message.call_args[0][0]
+                assert msg["Subject"] == "New registered user"
 
     def test_show_user(self):
         rv = self.client.post(
