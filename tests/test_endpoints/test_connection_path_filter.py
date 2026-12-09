@@ -23,6 +23,12 @@ import json
 import unittest
 from urllib.parse import quote
 
+from gramps.gen.db import DbTxn
+from gramps.gen.db.utils import make_database
+from gramps.gen.lib import ChildRef, ChildRefType, Family, Person
+
+from gramps_webapi.api.resources.filters import ConnectionPathBetween
+
 from . import BASE_URL, get_test_client
 from .util import fetch_header
 
@@ -54,21 +60,26 @@ class TestConnectionPathBetween(unittest.TestCase):
         people = self._get(f"/people/?keys=handle&rules={quote(json.dumps(rules))}")
         return {person["handle"] for person in people}
 
-    def _parents(self, handle: str) -> set[str]:
+    def _parents(self, handle: str, birth_only: bool = False) -> set[str]:
         """Return the parents of a person in all their parent families."""
         result = set()
         for family in self._get(f"/people/{handle}")["parent_family_list"]:
             family = self._get(f"/families/{family}")
+            ref = next(r for r in family["child_ref_list"] if r["ref"] == handle)
             result.update(
                 parent
-                for parent in (family["father_handle"], family["mother_handle"])
-                if parent
+                for parent, rel in (
+                    (family["father_handle"], ref["frel"]),
+                    (family["mother_handle"], ref["mrel"]),
+                )
+                if parent and (not birth_only or rel == "Birth")
             )
         return result
 
-    def _shortest_paths(self, query: str = "") -> set[str]:
+    def _shortest_paths(self, blood_only: bool = False) -> set[str]:
         """Return the people on the shortest paths of the paths endpoint,
         and the parents shared by siblings on them."""
+        query = "?blood_only=true" if blood_only else ""
         paths = self._get(f"/relations/{HANDLE1}/{HANDLE2}/paths{query}")
         shortest = min(len(path["steps"]) for path in paths)
         result = set()
@@ -79,9 +90,9 @@ class TestConnectionPathBetween(unittest.TestCase):
             result.update(step["handle"] for step in steps)
             for previous, step in zip(steps, steps[1:]):
                 if step["link"] == "sibling":
-                    result |= self._parents(previous["handle"]) & self._parents(
-                        step["handle"]
-                    )
+                    result |= self._parents(
+                        previous["handle"], blood_only
+                    ) & self._parents(step["handle"], blood_only)
         return result
 
     def test_all_links(self):
@@ -98,7 +109,7 @@ class TestConnectionPathBetween(unittest.TestCase):
         matches = self._matches([self.id1, self.id2, True])
         self.assertIn(HANDLE1, matches)
         self.assertIn(HANDLE2, matches)
-        self.assertEqual(matches, self._shortest_paths("?blood_only=true"))
+        self.assertEqual(matches, self._shortest_paths(blood_only=True))
 
     def test_cousins(self):
         """The grandparents two cousins share are matched."""
@@ -134,6 +145,60 @@ class TestConnectionPathBetween(unittest.TestCase):
     def test_unknown_id(self):
         """An unknown Gramps ID matches nobody."""
         self.assertEqual(self._matches([self.id1, "doesnotexist"]), set())
+
+    def test_adoptive_parent_of_siblings(self):
+        """Blood siblings' shared adoptive parent only matches over all links."""
+        db = make_database("sqlite")
+        db.load(":memory:")
+        try:
+            people = {}
+            with DbTxn("Create tree", db) as trans:
+                for name in ("father", "mother", "adoptive", "sib1", "sib2"):
+                    person = Person()
+                    person.set_gramps_id(name)
+                    people[name] = db.add_person(person, trans)
+                # sib1 and sib2 are birth children of father and mother,
+                # and both adopted by adoptive
+                for parent, rel in (
+                    ("father", ChildRefType.BIRTH),
+                    ("adoptive", ChildRefType.ADOPTED),
+                ):
+                    family = Family()
+                    family.set_father_handle(people[parent])
+                    family.set_mother_handle(people["mother"])
+                    for child in ("sib1", "sib2"):
+                        ref = ChildRef()
+                        ref.set_reference_handle(people[child])
+                        ref.set_father_relation(rel)
+                        family.add_child_ref(ref)
+                    family_handle = db.add_family(family, trans)
+                    for name in (parent, "mother"):
+                        person = db.get_person_from_handle(people[name])
+                        person.add_family_handle(family_handle)
+                        db.commit_person(person, trans)
+                    for name in ("sib1", "sib2"):
+                        person = db.get_person_from_handle(people[name])
+                        person.add_parent_family_handle(family_handle)
+                        db.commit_person(person, trans)
+
+            def matches(values: list) -> set[str]:
+                rule = ConnectionPathBetween(values)
+                rule.prepare(db, None)
+                return {
+                    name
+                    for name, handle in people.items()
+                    if handle in rule.selected_handles
+                }
+
+            self.assertEqual(
+                matches(["sib1", "sib2", "1"]), {"sib1", "sib2", "father", "mother"}
+            )
+            self.assertEqual(
+                matches(["sib1", "sib2"]),
+                {"sib1", "sib2", "father", "mother", "adoptive"},
+            )
+        finally:
+            db.close()
 
     def test_rule_listed(self):
         """The rule is listed with two person IDs and a boolean."""

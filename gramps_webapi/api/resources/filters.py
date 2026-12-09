@@ -38,6 +38,7 @@ from gramps.gen.errors import FilterError
 from gramps.gen.filters import GenericFilter
 from gramps.gen.filters.rules import Rule
 from gramps.gen.lib.primaryobj import PrimaryObject
+from gramps.gen.relationship import RelationshipCalculator
 from gramps.gen.proxy.proxybase import ProxyDbBase
 from gramps_object_query_language.evaluator import evaluate_where
 from gramps_object_query_language.query import (
@@ -202,8 +203,9 @@ class ConnectionPathBetween(Rule):
     Unlike Gramps' `RelationshipPathBetween`, which only goes through common
     ancestors, the chains may also follow partner and sibling links, unless
     the optional third value restricts them to blood relatives. The parents
-    two siblings on a chain share are matched too, so that a chart of the
-    matches shows how the siblings are related.
+    two siblings on a chain share, for blood relatives only their shared
+    birth parents, are matched too, so that a chart of the matches shows how
+    the siblings are related.
     """
 
     labels = ["ID:", "ID:", "Blood relatives only:"]
@@ -249,15 +251,27 @@ class ConnectionPathBetween(Rule):
             max_results=DEFAULT_MAX_RESULTS,
             blood_only=blood_only,
         )
+        # only used for the codes parent_code returns
+        calc = RelationshipCalculator()
+
+        def parents(child: Handle) -> set[Handle]:
+            # graph.parents also has adoptive and step parents, which are no
+            # blood relatives
+            return {
+                parent
+                for parent in graph.parents(child)
+                if not blood_only
+                or graph.parent_code(calc, child, parent)
+                in (calc.REL_FATHER, calc.REL_MOTHER)
+            }
+
         for path in paths:
             self.selected_handles.update(handle for handle, _ in path)
             # a sibling link skips the common parents, e.g. the grandparents
             # of two cousins
             for (previous, _), (handle, link) in zip(path, path[1:]):
                 if link == LinkType.SIBLING:
-                    self.selected_handles.update(
-                        set(graph.parents(previous)) & set(graph.parents(handle))
-                    )
+                    self.selected_handles.update(parents(previous) & parents(handle))
 
     def reset(self) -> None:
         self.selected_handles.clear()
