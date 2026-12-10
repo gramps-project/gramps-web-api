@@ -20,11 +20,16 @@
 """Validation and use of custom name format strings."""
 
 import re
-from typing import Optional
+import threading
+from collections import OrderedDict
+from typing import Any, Optional, Sequence
 
+from gramps.gen.config import config
+from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.display.name import NameDisplay
 from gramps.gen.display.name import displayer as default_name_displayer
 from gramps.gen.lib import Name, Person, Surname
+from gramps.gen.utils.grampslocale import GrampsLocale
 from marshmallow import ValidationError
 
 from ..const import (
@@ -34,6 +39,57 @@ from ..const import (
 )
 
 _NAME_FORMAT_PATTERN = re.compile(NAME_FORMAT_REGEXP)
+# Displayers differ only by language, tree name formats and default format,
+# so a few cached ones serve every request.
+_NAME_DISPLAYER_CACHE_SIZE = 64
+_NAME_DISPLAYERS: OrderedDict[tuple, NameDisplay] = OrderedDict()
+_NAME_DISPLAYERS_LOCK = threading.Lock()
+
+
+def _disconnect_config_callbacks(name_displayer: NameDisplay) -> None:
+    """Remove the config callbacks a NameDisplay registers in its constructor.
+
+    The global config keeps every registered callback, and with it the
+    displayer, so each new NameDisplay would never be freed.
+    """
+    for settings in config.callbacks.values():
+        for callbacks in settings.values():
+            for callback_id, func in list(callbacks):
+                if getattr(func, "__self__", None) is name_displayer:
+                    config.disconnect(callback_id)
+
+
+def get_name_displayer(
+    locale: GrampsLocale = glocale,
+    name_formats: Optional[Sequence[Sequence[Any]]] = None,
+) -> NameDisplay:
+    """Return a shared NameDisplay for a locale and a tree's name formats.
+
+    Without `name_formats`, the displayer has only the built-in formats.
+    The result is shared between requests and threads: only format names
+    with it, never change its settings.
+    """
+    formats = (
+        None if name_formats is None else tuple(tuple(fmt) for fmt in name_formats)
+    )
+    default_format = config.get("preferences.name-format")
+    # key by language, not by locale object: locales are created per request
+    key = (locale.lang, tuple(locale.language), formats, default_format)
+    with _NAME_DISPLAYERS_LOCK:
+        name_displayer = _NAME_DISPLAYERS.get(key)
+        if name_displayer is not None:
+            _NAME_DISPLAYERS.move_to_end(key)
+            return name_displayer
+    name_displayer = NameDisplay(xlocale=locale)
+    _disconnect_config_callbacks(name_displayer)
+    if formats is not None:
+        name_displayer.set_name_format(list(formats))
+        name_displayer.set_default_format(default_format)
+    with _NAME_DISPLAYERS_LOCK:
+        _NAME_DISPLAYERS[key] = name_displayer
+        if len(_NAME_DISPLAYERS) > _NAME_DISPLAYER_CACHE_SIZE:
+            _NAME_DISPLAYERS.popitem(last=False)
+    return name_displayer
 
 
 def _sample_name() -> Name:
@@ -68,7 +124,7 @@ def validate_name_format(name_format: str) -> None:
     # Gramps logs a SyntaxError and falls back to a function named "errfn",
     # which returns an error text instead of a name; catch both outcomes here
     try:
-        NameDisplay().format_str(_sample_name(), name_format)
+        default_name_displayer.format_str(_sample_name(), name_format)
     except Exception as exc:
         raise ValidationError("Name format is not valid.") from exc
     if getattr(cache.get(name_format), "__name__", "") == "errfn":

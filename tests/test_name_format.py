@@ -24,12 +24,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from gramps.gen.config import config
+from gramps.gen.const import GRAMPS_LOCALE
 from gramps.gen.display.name import NameDisplay
 from gramps.gen.lib import Name, Person, Surname
 from marshmallow import ValidationError
 
 from gramps_webapi.api import name_format as name_format_module
-from gramps_webapi.api.name_format import validate_name_format
+from gramps_webapi.api.name_format import get_name_displayer, validate_name_format
 from gramps_webapi.api.resources.util import get_person_name_profile_for_object
 from gramps_webapi.const import NAME_FORMAT_CACHE_MAX_SIZE, NAME_FORMAT_MAX_LENGTH
 
@@ -158,3 +160,38 @@ def test_alternate_names_display_is_aligned_by_index():
     profile = get_person_name_profile_for_object(db_handle, person, name_format="%f-%l")
     assert profile["alternate_names_display"] == ["Louis-Garner", "", "Louie-Garner"]
     assert profile["name_display"] == "Lewis-Garner"
+
+
+def _config_callback_count() -> int:
+    """Return how many callbacks the global Gramps config holds."""
+    return sum(
+        len(callbacks)
+        for settings in config.callbacks.values()
+        for callbacks in settings.values()
+    )
+
+
+def test_profiles_and_validation_do_not_leak_name_displayers():
+    """Repeated profiles and validations register no config callbacks."""
+    db_handle = SimpleNamespace(name_formats=[])
+    person = _person_with_alternate_names()
+    get_person_name_profile_for_object(db_handle, person)
+    validate_name_format("%f %l")
+    before = _config_callback_count()
+    for _ in range(50):
+        get_person_name_profile_for_object(db_handle, person, name_format="%l, %f")
+        validate_name_format("%f %l")
+    assert _config_callback_count() == before
+
+
+def test_name_displayers_are_shared_by_language_and_formats():
+    """One displayer serves each language and set of tree name formats."""
+    custom = [(-1, "Custom", "%f/%l", True)]
+    displayer = get_name_displayer(GRAMPS_LOCALE, [])
+    assert get_name_displayer(GRAMPS_LOCALE, []) is displayer
+    custom_displayer = get_name_displayer(GRAMPS_LOCALE, custom)
+    assert custom_displayer is not displayer
+    assert get_name_displayer(GRAMPS_LOCALE, [list(custom[0])]) is custom_displayer
+    # the tree's own formats are applied to its displayer only
+    assert any(num == -1 for num, *_ in custom_displayer.get_name_format())
+    assert not any(num == -1 for num, *_ in displayer.get_name_format())

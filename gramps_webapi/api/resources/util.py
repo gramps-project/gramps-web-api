@@ -44,7 +44,6 @@ from gramps.gen.db import KEY_TO_CLASS_MAP, DbTxn
 from gramps.gen.db.base import DbReadBase, DbWriteBase
 from gramps.gen.db.dbconst import TXNADD, TXNDEL, TXNUPD
 from gramps.gen.db.utils import make_database
-from gramps.gen.display.name import NameDisplay
 from gramps.gen.display.place import PlaceDisplay
 from gramps.gen.errors import HandleError
 from gramps.gen.lib import (
@@ -89,7 +88,7 @@ from ...future_gramps.relationship_path import (
 )
 from ...types import FilenameOrPath, Handle, TransactionJson
 from ..media import get_media_handler
-from ..name_format import format_name, format_person_name
+from ..name_format import format_name, format_person_name, get_name_displayer
 from ..util import (
     ImportUser,
     UserTaskProgress,
@@ -859,10 +858,7 @@ def get_person_name_profile_for_object(
     name_format: str | None = None,
 ) -> dict[str, Any]:
     """Get the names-only person profile, which needs no database lookups."""
-    name_displayer = NameDisplay(xlocale=locale)
-    name_displayer.set_name_format(db_handle.name_formats)
-    fmt_default = config.get("preferences.name-format")
-    name_displayer.set_default_format(fmt_default)
+    name_displayer = get_name_displayer(locale, db_handle.name_formats)
     return {
         "handle": person.handle,
         "gramps_id": person.gramps_id,

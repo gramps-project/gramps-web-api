@@ -27,7 +27,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from flask import abort
 from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.db.dbconst import CLASS_TO_KEY_MAP, KEY_TO_NAME_MAP
-from gramps.gen.display.name import NameDisplay
 from gramps.gen.display.place import PlaceDisplay
 from gramps.gen.lib import Date
 from gramps.gen.lib.primaryobj import BasicPrimaryObject as GrampsObject
@@ -35,6 +34,7 @@ from gramps.gen.soundex import soundex
 from gramps.gen.utils.db import get_birth_or_fallback, get_death_or_fallback
 
 from ..access import RestrictedDb
+from ..name_format import get_name_displayer
 from .db_backend import (
     SQL_SORT_COLUMNS,
     has_secondary_columns,
@@ -51,7 +51,7 @@ class Sort:
         """Initialize sort class."""
         self.database = database
         self.locale = locale
-        self.name_display = NameDisplay(xlocale=self.locale)
+        self.name_display = get_name_displayer(self.locale)
         self.place_display = PlaceDisplay()
 
     # Generic object key methods
