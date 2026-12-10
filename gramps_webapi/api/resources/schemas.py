@@ -498,6 +498,12 @@ class PersonProfileSchema(_Base):
     handle = fields.Str(
         metadata={"description": "Unique handle for the person."},
     )
+    alternate_names_display = fields.List(
+        fields.Str(),
+        metadata={
+            "description": "Display names of the alternate names, aligned by index with alternate_names; formatted like name_display."
+        },
+    )
     name_display = fields.Str(
         metadata={"description": "Full display name."},
     )
@@ -3170,6 +3176,12 @@ class TimelinePersonProfileSchema(_Base):
     )
     handle = fields.Str(
         metadata={"description": "Unique handle for the person."},
+    )
+    alternate_names_display = fields.List(
+        fields.Str(),
+        metadata={
+            "description": "Display names of the alternate names, aligned by index with alternate_names; formatted like name_display."
+        },
     )
     name_display = fields.Str(
         metadata={"description": "Full display name."},

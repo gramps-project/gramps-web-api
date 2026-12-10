@@ -398,6 +398,7 @@ class TestEvents(unittest.TestCase):
                                 "death": {},
                                 "gramps_id": "I0001",
                                 "handle": "66TJQC6CC7ZWL9YZ64",
+                                "alternate_names_display": [],
                                 "name_display": "Warner, Sarah Suzanne",
                                 "name_given": "Sarah Suzanne",
                                 "name_surname": "Warner",
@@ -422,6 +423,7 @@ class TestEvents(unittest.TestCase):
                             "death": {},
                             "gramps_id": "I0001",
                             "handle": "66TJQC6CC7ZWL9YZ64",
+                            "alternate_names_display": [],
                             "name_display": "Warner, Sarah Suzanne",
                             "name_given": "Sarah Suzanne",
                             "name_surname": "Warner",
@@ -693,6 +695,7 @@ class TestEventsHandle(unittest.TestCase):
                                 },
                                 "gramps_id": "I1020",
                                 "handle": "H4EKQCFV3436HSKY2D",
+                                "alternate_names_display": [],
                                 "name_display": "Knudsen, Ralph",
                                 "name_given": "Ralph",
                                 "name_surname": "Knudsen",
@@ -723,6 +726,7 @@ class TestEventsHandle(unittest.TestCase):
                             },
                             "gramps_id": "I1020",
                             "handle": "H4EKQCFV3436HSKY2D",
+                            "alternate_names_display": [],
                             "name_display": "Knudsen, Ralph",
                             "name_given": "Ralph",
                             "name_surname": "Knudsen",
@@ -769,6 +773,7 @@ class TestEventsHandle(unittest.TestCase):
                                 },
                                 "gramps_id": "I1020",
                                 "handle": "H4EKQCFV3436HSKY2D",
+                                "alternate_names_display": [],
                                 "name_display": "Knudsen, Ralph",
                                 "name_given": "Ralph",
                                 "name_surname": "Knudsen",
@@ -799,6 +804,7 @@ class TestEventsHandle(unittest.TestCase):
                             },
                             "gramps_id": "I1020",
                             "handle": "H4EKQCFV3436HSKY2D",
+                            "alternate_names_display": [],
                             "name_display": "Knudsen, Ralph",
                             "name_given": "Ralph",
                             "name_surname": "Knudsen",
@@ -808,6 +814,21 @@ class TestEventsHandle(unittest.TestCase):
                     ],
                 },
             },
+        )
+
+    def test_get_events_handle_parameter_profile_family_summary_name_format(self):
+        """Test the family title in an event summary follows name_format."""
+        rv = check_success(self, TEST_URL + "a5af0ed599d3623bc30?profile=self")
+        self.assertEqual(
+            rv["profile"]["summary"],
+            "Marriage - Jiménez, George Henry, III and Blake, M. Susannah",
+        )
+        rv = check_success(
+            self, TEST_URL + "a5af0ed599d3623bc30?profile=self&name_format=%25f%20%25M"
+        )
+        self.assertEqual(
+            rv["profile"]["summary"],
+            "Marriage - George Henry, III JIMÉNEZ and M. Susannah BLAKE",
         )
 
     def test_get_events_handle_parameter_profile_expected_result_with_name_format(self):
@@ -825,7 +846,7 @@ class TestEventsHandle(unittest.TestCase):
                 "place": "Atchison, Atchison, KS, USA",
                 "place_name": "Atchison",
                 "type": "Birth",
-                "summary": "Birth - Knudsen, Ralph",
+                "summary": "Birth - Ralph KNUDSEN",
                 "participants": {
                     "families": [],
                     "people": [
@@ -837,17 +858,18 @@ class TestEventsHandle(unittest.TestCase):
                                     "place": "Atchison, Atchison, KS, USA",
                                     "place_name": "Atchison",
                                     "type": "Birth",
-                                    "summary": "Birth - Knudsen, Ralph",
+                                    "summary": "Birth - Ralph KNUDSEN",
                                 },
                                 "death": {
                                     "date": "1316",
                                     "place": "",
                                     "place_name": "",
                                     "type": "Death",
-                                    "summary": "Death - Knudsen, Ralph",
+                                    "summary": "Death - Ralph KNUDSEN",
                                 },
                                 "gramps_id": "I1020",
                                 "handle": "H4EKQCFV3436HSKY2D",
+                                "alternate_names_display": [],
                                 "name_display": "Ralph KNUDSEN",
                                 "name_given": "Ralph",
                                 "name_surname": "Knudsen",
@@ -867,17 +889,18 @@ class TestEventsHandle(unittest.TestCase):
                                 "place": "Atchison, Atchison, KS, USA",
                                 "place_name": "Atchison",
                                 "type": "Birth",
-                                "summary": "Birth - Knudsen, Ralph",
+                                "summary": "Birth - Ralph KNUDSEN",
                             },
                             "death": {
                                 "date": "1316",
                                 "place": "",
                                 "place_name": "",
                                 "type": "Death",
-                                "summary": "Death - Knudsen, Ralph",
+                                "summary": "Death - Ralph KNUDSEN",
                             },
                             "gramps_id": "I1020",
                             "handle": "H4EKQCFV3436HSKY2D",
+                            "alternate_names_display": [],
                             "name_display": "Ralph KNUDSEN",
                             "name_given": "Ralph",
                             "name_surname": "Knudsen",

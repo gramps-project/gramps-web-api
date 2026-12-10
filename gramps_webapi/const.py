@@ -225,4 +225,12 @@ TELEMETRY_TIMESTAMP_KEY = "telemetry_last_sent"
 TELEMETRY_SERVER_ID_KEY = "telemetry_server_uuid"
 
 # Regular expression for allowed values of the `name_format` query parameter.
-NAME_FORMAT_REGEXP = r"^(%[%tTfFlLcCxXiImMyYoOrRpPqQsSnNgG]|%[0-2][mMyY]|[ \u0022\u0027,.:;\]\[\(\)\{\}\&\@])*$"
+# Gramps compiles format strings into Python source and runs them with `exec`.
+# The single quote is excluded: it can close a string literal in that source.
+# U+060C is the Arabic comma used by Gramps' built-in formats in Arabic.
+NAME_FORMAT_REGEXP = r"^(%[%tTfFlLcCxXiImMyYoOrRpPqQsSnNgG]|%[0-2][mMyY]|[ \u0022,.:;\]\[\(\)\{\}\&\@\-/\u060C])*$"
+# Maximum length of the `name_format` query parameter.
+NAME_FORMAT_MAX_LENGTH = 100
+# Gramps caches one compiled function per distinct format string, for good.
+# Above this many entries, the cache is cleared before a new format is added.
+NAME_FORMAT_CACHE_MAX_SIZE = 500

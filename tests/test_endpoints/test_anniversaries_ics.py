@@ -373,6 +373,26 @@ class TestAnniversariesIcs(unittest.TestCase):
         self.assertNotIn("\\\\nType: Birth", text)
         self.assertNotIn("Type: Death", text)
 
+    def test_public_feed_name_format(self):
+        """Participant names in the feed follow name_format."""
+        _, token = self._create_token(role=ROLE_OWNER)
+        url = f"{ICS_URL}?token={token}&event_types=Birth,Marriage&living_only=false"
+
+        def unfolded(rv):
+            self.assertEqual(rv.status_code, 200)
+            text = rv.data.decode("utf-8").replace("\r\n ", "")
+            return text.replace("\\,", ",")
+
+        text = unfolded(self.client.get(url))
+        self.assertIn("Jiménez, George Henry, III and Blake, M. Susannah", text)
+        self.assertIn("Garner von Zieliński, Lewis Anderson Sr", text)
+        text = unfolded(self.client.get(url + "&name_format=%25f%20%25M"))
+        self.assertIn("George Henry, III JIMÉNEZ and M. Susannah BLAKE", text)
+        self.assertIn("Lewis Anderson GARNER", text)
+        self.assertNotIn("Garner von Zieliński, Lewis Anderson Sr", text)
+        rv = self.client.get(url + "&name_format=%25f%20%27%25l%27")
+        self.assertEqual(rv.status_code, 422)
+
     def test_event_types_match_case_and_requested_locale_with_shared_cache_key(self):
         """Case variants share content and translated names select the same events."""
         header, token = self._create_token()

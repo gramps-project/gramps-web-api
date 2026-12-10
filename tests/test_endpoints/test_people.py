@@ -1161,6 +1161,7 @@ class TestPeopleHandle(unittest.TestCase):
                 },
                 "gramps_id": "I0138",
                 "handle": "0PWJQCZYFXOS0HGREE",
+                "alternate_names_display": [],
                 "name_display": "Warner, Mary Grace Elizabeth",
                 "name_given": "Mary Grace Elizabeth",
                 "name_suffix": "",
@@ -1336,6 +1337,90 @@ class TestPeopleHandle(unittest.TestCase):
         )
         self.assertEqual(
             rv["profile"]["name_display"], "Mary Grace Elizabeth (Mary) WARNER"
+        )
+
+    def test_get_people_handle_parameter_profile_alternate_names_display(self):
+        """Test alternate names are formatted and aligned with alternate_names."""
+        rv = check_success(self, TEST_URL + "GNUJQCL9MD64AM56OH?profile=self")
+        self.assertEqual(
+            [name["first_name"] for name in rv["alternate_names"]], ["Louis", "Louie"]
+        )
+        self.assertEqual(
+            rv["profile"]["alternate_names_display"],
+            ["Garner, Louis", "Garner, Louie"],
+        )
+        rv = check_success(
+            self, TEST_URL + "GNUJQCL9MD64AM56OH?profile=self&name_format=%25f%20%25M"
+        )
+        self.assertEqual(
+            rv["profile"]["alternate_names_display"], ["Louis GARNER", "Louie GARNER"]
+        )
+        self.assertEqual(rv["profile"]["name_display"], "Lewis Anderson GARNER")
+
+    def test_get_people_handle_parameter_profile_name(self):
+        """Test profile=name returns names only, and other values a full profile."""
+        rv = check_success(
+            self, TEST_URL + "GNUJQCL9MD64AM56OH?profile=name&name_format=%25f%20%25M"
+        )
+        self.assertEqual(
+            rv["profile"],
+            {
+                "alternate_names_display": ["Louis GARNER", "Louie GARNER"],
+                "gramps_id": "I0044",
+                "handle": "GNUJQCL9MD64AM56OH",
+                "name_display": "Lewis Anderson GARNER",
+                "name_given": "Lewis Anderson",
+                "name_suffix": "Sr",
+                "name_surname": "Garner von Zieliński",
+                "sex": "M",
+            },
+        )
+        rv = check_success(self, TEST_URL + "GNUJQCL9MD64AM56OH?profile=name,self")
+        self.assertIn("birth", rv["profile"])
+
+    def test_get_people_handle_parameter_profile_associations(self):
+        """Test associated people get a names-only profile in the requested format."""
+        url = TEST_URL + "GNUJQCL9MD64AM56OH?extend=person_ref_list"
+        rv = check_success(self, url)
+        self.assertNotIn("profile", rv["extended"]["people"][0])
+        expected = {
+            "alternate_names_display": [],
+            "gramps_id": "I1106",
+            "handle": "VJFKQCFO7WESWPNKHE",
+            "name_display": "Garner, Anderson",
+            "name_given": "Anderson",
+            "name_suffix": "",
+            "name_surname": "Garner",
+            "sex": "M",
+        }
+        rv = check_success(self, url + "&profile=self")
+        self.assertEqual(rv["extended"]["people"][0]["profile"], expected)
+        # the "keys" filter applies to the top level only
+        rv = check_success(self, url + "&profile=self&keys=extended")
+        self.assertEqual(rv["extended"]["people"][0]["profile"], expected)
+        rv = check_success(self, url + "&profile=references&name_format=%25f%20%25M")
+        expected["name_display"] = "Anderson GARNER"
+        self.assertEqual(rv["extended"]["people"][0]["profile"], expected)
+
+    def test_get_people_handle_parameter_name_format_validate_semantics(self):
+        """Test name formats that could change the generated code are rejected."""
+        for name_format in [
+            "%25f%20%27%25l%27",  # %f '%l'
+            "%25l%2C%27%40%27%25f",  # %l,'@'%f
+            "%25f%5C%25l",  # %f\%l
+            "%25f" * 51,  # longer than 100 characters
+        ]:
+            check_invalid_semantics(
+                self,
+                TEST_URL + "GNUJQCL9MD64AM56OH?profile=self&name_format=" + name_format,
+            )
+        rv = check_success(
+            self,
+            TEST_URL
+            + "GNUJQCL9MD64AM56OH?profile=self&name_format=%25f-%25l%2F%25s%D8%8C",
+        )
+        self.assertEqual(
+            rv["profile"]["name_display"], "Lewis Anderson-Garner von Zieliński/Sr،"
         )
 
 

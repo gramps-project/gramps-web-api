@@ -41,12 +41,12 @@ from webargs import fields, validate
 
 from ...types import Handle
 from ..blueprint import api_blueprint
+from ..name_format import validate_name_format
 from ..util import get_db_handle, get_locale_for_language
 from . import ProtectedResource
 from .emit import GrampsJSONEncoder
 from .filters import apply_filter
 from .schemas import DateFormatQueryArgs, TimelineEventProfileSchema
-from ...const import NAME_FORMAT_REGEXP
 from .util import (
     display_date,
     get_fallback_event,
@@ -640,7 +640,7 @@ class PersonTimelineQueryArgs(DateFormatQueryArgs):
         },
     )
     name_format = fields.Str(
-        validate=validate.Regexp(NAME_FORMAT_REGEXP),
+        validate=validate_name_format,
         metadata={
             "description": "Format string for name display (see gramps.gen.display.name for syntax)."
         },
@@ -814,7 +814,7 @@ class FamilyTimelineQueryArgs(DateFormatQueryArgs):
         },
     )
     name_format = fields.Str(
-        validate=validate.Regexp(NAME_FORMAT_REGEXP),
+        validate=validate_name_format,
         metadata={
             "description": "Format string for name display (see gramps.gen.display.name for syntax)."
         },

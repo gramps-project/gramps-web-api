@@ -34,9 +34,9 @@ from .base import (
 from .util import (
     get_extended_attributes,
     get_family_by_handle,
+    get_person_name_profile_for_object,
     get_person_profile_for_object,
 )
-
 
 
 class PersonResourceHelper(GrampsObjectResourceHelper):
@@ -60,6 +60,17 @@ class PersonResourceHelper(GrampsObjectResourceHelper):
             )
         if "extend" in args:
             obj.extended = get_extended_attributes(db_handle, obj, args)
+            if "profile" in args and "people" in obj.extended:
+                # associated people get names only: a full profile would cost
+                # several database lookups per person
+                for person in obj.extended["people"]:
+                    if isinstance(person, Person):
+                        person.profile = get_person_name_profile_for_object(
+                            db_handle,
+                            person,
+                            locale=locale,
+                            name_format=args.get("name_format"),
+                        )
             if "all" in args["extend"] or "family_list" in args["extend"]:
                 obj.extended["families"] = [
                     get_family_by_handle(db_handle, handle)
