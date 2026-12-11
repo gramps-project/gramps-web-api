@@ -30,15 +30,18 @@
 
 `grandpa` is reached through both parents (pedigree collapse), and
 `great_grandpa` only through the private `grandma`.
+
+`enclosed_by(...)`/`encloses(...)` get their own tree of places, `places`
+below.
 """
 
 import pytest
 from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
-from gramps.gen.lib import ChildRef, ChildRefType, Family, Person
+from gramps.gen.lib import ChildRef, ChildRefType, Family, Person, Place, PlaceRef
 from gramps.gen.proxy import PrivateProxyDb
 from gramps_object_query_language.functions import QueryFunctionError
-from gramps_object_query_language.query import PERSON
+from gramps_object_query_language.query import EVENT, PERSON, PLACE
 from gramps_object_query_language.query_lang import (
     QueryLangError,
     compile_expr_for_spec,
@@ -240,3 +243,159 @@ def test_without_a_database_calls_are_only_checked(tree):
         compile_expr_for_spec(
             PERSON, "handle in ancestors(gramps_id='K1', gens=2)", functions=functions
         )
+
+
+# --- places -----------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def places():
+    """
+        usa (U0)
+          |
+        illinois (S1)  ------------------------.
+          |                                     |
+        cook (C1)        metro (M1)          dupage (C2, private)
+          |  `--------.    |                    |
+        chicago (T1, in both cook and metro)  naperville (T2)
+
+    plus `here` (L1) and `there` (L2), each listed as being in the other.
+    """
+    apply_patches()
+    db = make_database("sqlite")
+    db.load(":memory:")
+    found = {}
+    with DbTxn("places", db) as trans:
+        for key, gramps_id, private in (
+            ("usa", "U0", False),
+            ("illinois", "S1", False),
+            ("cook", "C1", False),
+            ("metro", "M1", False),
+            ("dupage", "C2", True),
+            ("chicago", "T1", False),
+            ("naperville", "T2", False),
+            ("here", "L1", False),
+            ("there", "L2", False),
+        ):
+            place = Place()
+            place.set_gramps_id(gramps_id)
+            place.set_privacy(private)
+            db.add_place(place, trans)
+            found[key] = place
+        for child, parents in (
+            ("illinois", ["usa"]),
+            ("cook", ["illinois"]),
+            ("dupage", ["illinois"]),
+            ("chicago", ["cook", "metro"]),
+            ("naperville", ["dupage"]),
+            ("here", ["there"]),
+            ("there", ["here"]),
+        ):
+            for parent in parents:
+                placeref = PlaceRef()
+                placeref.set_reference_handle(found[parent].handle)
+                found[child].add_placeref(placeref)
+            db.commit_place(found[child], trans)
+    handles = {key: place.handle for key, place in found.items()}
+    yield db, handles
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "name, arguments, expected",
+    [
+        (
+            "enclosed_by",
+            {"gramps_id": "U0"},
+            {"illinois", "cook", "dupage", "chicago", "naperville"},
+        ),
+        (
+            "enclosed_by",
+            {"gramps_id": "S1"},
+            {"cook", "dupage", "chicago", "naperville"},
+        ),
+        ("enclosed_by", {"gramps_id": "C1"}, {"chicago"}),
+        # chicago is in metro as well as cook
+        ("enclosed_by", {"gramps_id": "M1"}, {"chicago"}),
+        ("enclosed_by", {"gramps_id": "T1"}, set()),
+        ("encloses", {"gramps_id": "T1"}, {"cook", "metro", "illinois", "usa"}),
+        ("encloses", {"gramps_id": "T2"}, {"dupage", "illinois", "usa"}),
+        ("encloses", {"gramps_id": "U0"}, set()),
+        # places that loop end
+        ("enclosed_by", {"gramps_id": "L1"}, {"there"}),
+        ("encloses", {"gramps_id": "L1"}, {"there"}),
+        ("enclosed_by", {"gramps_id": "NOPE"}, set()),
+        ("encloses", {"handle": "NOPE"}, set()),
+    ],
+)
+def test_place_walks(places, name, arguments, expected):
+    db, handles = places
+    found = _call(db, name, **arguments)
+    assert _keys(handles, found) == expected
+    assert found == sorted(set(found))
+
+
+def test_a_place_by_handle_is_the_same_as_by_gramps_id(places):
+    db, handles = places
+    assert _call(db, "encloses", handle=handles["chicago"]) == _call(
+        db, "encloses", gramps_id="T1"
+    )
+
+
+@pytest.fixture(params=["PrivateProxyDb", "RestrictedDb"])
+def guest_places(request, places):
+    db, _ = places
+    return (
+        PrivateProxyDb(db)
+        if request.param == "PrivateProxyDb"
+        else RestrictedDb(db, GUEST)
+    )
+
+
+def test_a_private_place_stops_the_walk(places, guest_places):
+    """Through a proxy, private `dupage` is left out, and so is
+    `naperville`, inside only it; from `naperville` nothing is above."""
+    _, handles = places
+    assert _keys(handles, _call(guest_places, "enclosed_by", gramps_id="S1")) == {
+        "cook",
+        "chicago",
+    }
+    assert _call(guest_places, "encloses", gramps_id="T2") == []
+    assert _call(guest_places, "enclosed_by", gramps_id="C2") == []
+    assert _call(guest_places, "encloses", handle=handles["dupage"]) == []
+
+
+def test_too_many_places_is_an_error_the_writer_sees(places, monkeypatch):
+    db, _ = places
+    monkeypatch.setattr(query_functions_module, "MAX_PLACES", 2)
+    with pytest.raises(QueryFunctionError) as raised:
+        _call(db, "enclosed_by", gramps_id="U0")
+    assert str(raised.value) == (
+        "enclosed_by() reached more than 2 places; start from a smaller place"
+    )
+    assert len(_call(db, "enclosed_by", gramps_id="C1")) == 1
+
+
+def test_enclosed_by_the_function_and_the_link(places):
+    """With the function supplied, `enclosed_by` alone is still the link to
+    the place directly above; the call is the function; and `in` without
+    the parentheses is a mistake GOQL points out."""
+    db, _ = places
+    functions = query_functions(db)
+    called = compile_expr_for_spec(
+        PLACE, "handle in enclosed_by(gramps_id='C1')", functions=functions
+    )
+    assert repr(called) == repr(
+        compile_expr_for_spec(
+            PLACE, f"handle in {_call(db, 'enclosed_by', gramps_id='C1')!r}"
+        )
+    )
+    for link in ("enclosed_by.gramps_id == 'C1'", "enclosed_by == None"):
+        assert repr(compile_expr_for_spec(PLACE, link, functions=functions)) == repr(
+            compile_expr_for_spec(PLACE, link)
+        )
+    compile_expr_for_spec(
+        EVENT, "place in enclosed_by(gramps_id='S1')", functions=functions
+    )
+    with pytest.raises(QueryLangError, match="enclosed_by needs its parentheses"):
+        compile_expr_for_spec(PLACE, "handle in enclosed_by", functions=functions)

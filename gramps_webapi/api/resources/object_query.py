@@ -132,6 +132,11 @@ class QueryBodyArgs(Schema):
             "generations= (1 to 50, default all) and blood_only= (birth links "
             "only), e.g. \"handle in ancestors(gramps_id='I0044', generations=3)\". "
             "Each reaches at most 10,000 people. "
+            "Likewise enclosed_by(...) (every place inside a place, at any "
+            "depth) and encloses(...) (every place around it), naming the "
+            "starting place by gramps_id= or handle=, e.g. "
+            "\"place in enclosed_by(gramps_id='P0042')\"; each reaches at most "
+            "10,000 places. "
             "Omitted, every row is returned."
         },
     )

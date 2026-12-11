@@ -18,11 +18,14 @@
 #
 
 """The functions GOQL expressions can call here: `ancestors(...)` and
-`descendants(...)`.
+`descendants(...)` through families, `enclosed_by(...)` and `encloses(...)`
+through places.
 
     handle in ancestors(gramps_id='I0044')
     father in descendants(handle=Env.HOME_PERSON, generations=3)
     handle in ancestors(gramps_id='I0044', blood_only=True)
+    place in enclosed_by(gramps_id='P0042')
+    handle in encloses(gramps_id='P0101')
 
 GOQL can't climb a tree itself, so it hands each call to these functions
 before the query runs and uses the handles they return as a list (see
@@ -40,13 +43,24 @@ Birth -- leaving out adoptive, step and foster parents and children. It is
 worked out from `FamilyLinkGraph.parent_code` (as the shortest-path filter
 does) because the graph has no blood-only walk of its own; if Gramps core
 gains one, only `_parents`/`_children` below change.
+
+`enclosed_by(gramps_id='P0042')` is every place inside P0042 at any depth
+(its towns, their villages, ...), and `encloses(...)` every place a place
+lies within (county, state, country). Like Gramps' "Places enclosed by
+another place" rule they follow every place a place is listed as being
+in, whatever the dates on those links, and neither counts the starting
+place. The name `enclosed_by` is shared with a place's `enclosed_by`
+link, the one place directly above; GOQL keeps the two apart (a call is
+the function). A place the user can't see stops the walk the same way a
+person does.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from gramps.gen.errors import HandleError
+from gramps.gen.lib import Place
 from gramps.gen.relationship import RelationshipCalculator
 from gramps_object_query_language.functions import (
     Param,
@@ -64,6 +78,9 @@ MAX_GENERATIONS = 50
 #: The most people one call may return. A query's list of handles is bound
 #: into its SQL, so a much longer one makes every query using it slow.
 MAX_PEOPLE = 10_000
+
+#: The most places one call may return, for the same reason.
+MAX_PLACES = 10_000
 
 _GENERATIONS = Param("generations", int, MAX_GENERATIONS, min=1, max=MAX_GENERATIONS)
 _BLOOD_ONLY = Param("blood_only", bool, False)
@@ -93,18 +110,24 @@ def _children(graph: FamilyLinkGraph, handle: Handle, blood_only: bool) -> List[
     ]
 
 
+def _start_record(
+    db: Any, table: str, gramps_id: Optional[str], handle: Optional[str]
+) -> Any:
+    """The starting person or place, or `None` if it doesn't exist or the
+    user can't see it -- the two look the same from outside."""
+    try:
+        if gramps_id is not None:
+            return getattr(db, f"get_{table}_from_gramps_id")(gramps_id)
+        return getattr(db, f"get_{table}_from_handle")(handle)
+    except HandleError:
+        return None
+
+
 def _start(
     db: Any, gramps_id: Optional[str], handle: Optional[str]
 ) -> Optional[Handle]:
-    """The starting person's handle, or `None` if they don't exist or the
-    user can't see them -- the two look the same from outside."""
-    try:
-        if gramps_id is not None:
-            person = db.get_person_from_gramps_id(gramps_id)
-        else:
-            person = db.get_person_from_handle(handle)
-    except HandleError:
-        return None
+    """The starting person's handle, or `None` -- see `_start_record`."""
+    person = _start_record(db, "person", gramps_id, handle)
     return person.handle if person else None
 
 
@@ -146,8 +169,69 @@ def _walk(
     return sorted(seen)
 
 
+def _visible_place(db: Any, handle: Handle) -> Optional[Place]:
+    """The place, or `None` if it doesn't exist or the user can't see it."""
+    try:
+        return db.get_place_from_handle(handle)
+    except HandleError:
+        return None
+
+
+def _places_around(db: Any, place: Place) -> Iterator[Place]:
+    """The places `place` is listed as being in, that the user can see."""
+    for placeref in place.get_placeref_list():
+        found = _visible_place(db, placeref.ref)
+        if found is not None:
+            yield found
+
+
+def _places_inside(db: Any, place: Place) -> Iterator[Place]:
+    """The places listed as being in `place`, that the user can see. Each
+    is checked against its own list, since a proxy's backlinks can name
+    places it then hides."""
+    for _, handle in db.find_backlink_handles(place.handle, ["Place"]):
+        found = _visible_place(db, handle)
+        if found is not None and any(
+            placeref.ref == place.handle for placeref in found.get_placeref_list()
+        ):
+            yield found
+
+
+def _walk_places(
+    name: str,
+    db: Any,
+    step: Callable[[Any, Place], Iterator[Place]],
+    gramps_id: Optional[str],
+    handle: Optional[str],
+) -> List[Handle]:
+    """Every place reached from the starting place, at any depth, not
+    counting it, each once however many ways it is reached (and however
+    the places loop)."""
+    start = _start_record(db, "place", gramps_id, handle)
+    if start is None:
+        return []
+    seen = {start.handle}
+    layer = [start]
+    while layer:
+        next_layer = []
+        for place in layer:
+            for other in step(db, place):
+                if other.handle not in seen:
+                    seen.add(other.handle)
+                    next_layer.append(other)
+        if len(seen) - 1 > MAX_PLACES:
+            raise QueryFunctionError(
+                f"{name}() reached more than {MAX_PLACES:,} places; "
+                f"start from a smaller place"
+            )
+        layer = next_layer
+    seen.discard(start.handle)
+    return sorted(seen)
+
+
 def query_functions(db: Any) -> List[QueryFunction]:
-    """`ancestors` and `descendants`, reading through `db`, for GOQL's
+    """`ancestors`, `descendants`, `enclosed_by` and `encloses`, reading
+    through `db`, for GOQL's
     `functions=`. Make one list per request: it remembers each call's
     answer, so a call written in both `where_expr` and `select` walks the
     tree once.
@@ -174,7 +258,24 @@ def query_functions(db: Any) -> List[QueryFunction]:
             name, "Person", (_GENERATIONS, _BLOOD_ONLY), "Person", call, help_text
         )
 
+    def place_function(name, step, help_text):
+        def call(gramps_id=None, handle=None):
+            if db is None:
+                return []
+            key = (name, gramps_id, handle)
+            if key not in answers:
+                answers[key] = _walk_places(name, db, step, gramps_id, handle)
+            return answers[key]
+
+        return QueryFunction(name, "Place", (), "Place", call, help_text)
+
     return [
         function("ancestors", _parents, "Parents, grandparents and so on"),
         function("descendants", _children, "Children, grandchildren and so on"),
+        place_function(
+            "enclosed_by", _places_inside, "Places inside it: towns, villages and so on"
+        ),
+        place_function(
+            "encloses", _places_around, "Places around it: county, country and so on"
+        ),
     ]
