@@ -17,8 +17,9 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
-"""`ancestors(...)`/`descendants(...)` in GOQL expressions, through the
-query endpoints and the `MatchesQuery` filter rule, on the example tree.
+"""`ancestors(...)`/`descendants(...)` and `enclosed_by(...)`/`encloses(...)`
+in GOQL expressions, through the query endpoints and the `MatchesQuery`
+filter rule, on the example tree.
 
 The owner's requests take the SQL path and a guest's the proxied one; the
 example tree has no private people, so both must give the same answers
@@ -27,7 +28,10 @@ example tree has no private people, so both must give the same answers
 In the example tree, I0044 (Lewis Anderson Garner) is recorded with a
 custom relationship to both his parents, so he has no birth ancestors; of
 his children with I0045, I0624 is his birth child (adopted by her) and
-I0625 hers (adopted by him).
+I0625 hers (adopted by him). Its places go country > state > county >
+city: Cook County (P0160) holds Chicago (P1175), in Illinois (P0078), in
+the USA (P0957); Fulton County (P0347) holds Canton (P1140), where four
+events happened.
 """
 
 import json
@@ -199,3 +203,52 @@ class TestQueryFunctions(unittest.TestCase):
         )
         self.assertEqual(rv.status_code, 422)
         self.assertIn("did you mean generations", json.dumps(rv.json))
+
+    def test_enclosed_by_and_encloses(self):
+        self.assertEqual(
+            self._same_for_every_role(
+                "/places/query/", "handle in enclosed_by(gramps_id='P0160')"
+            ),
+            {"P1175"},
+        )
+        self.assertEqual(
+            self._same_for_every_role(
+                "/places/query/", "handle in encloses(gramps_id='P1175')"
+            ),
+            {"P0160", "P0078", "P0957"},
+        )
+        self.assertEqual(
+            self._same_for_every_role(
+                "/events/query/", "place in enclosed_by(gramps_id='P0347')"
+            ),
+            {"E0332", "E0736", "E3079", "E3082"},
+        )
+        # every event in Illinois: in a place inside it, at any depth
+        in_illinois = self._same_for_every_role(
+            "/events/query/", "place in enclosed_by(gramps_id='P0078')"
+        )
+        self.assertEqual(len(in_illinois), 205)
+        self.assertTrue({"E0332", "E1803"} <= in_illinois)
+
+    def test_enclosed_by_alone_is_still_the_link(self):
+        self.assertEqual(
+            self._same_for_every_role(
+                "/places/query/", "enclosed_by.gramps_id == 'P0160'"
+            ),
+            {"P1175"},
+        )
+        for role in ROLES:
+            rv = self.client.post(
+                BASE_URL + "/places/query/",
+                json={"where_expr": "handle in enclosed_by"},
+                headers=fetch_header(self.client, role=role),
+            )
+            self.assertEqual(rv.status_code, 422)
+            self.assertEqual(
+                rv.json["error"]["messages"]["json"]["where_expr"],
+                [
+                    "after `in`, enclosed_by needs its parentheses: "
+                    "enclosed_by(gramps_id='P0001') is the function; enclosed_by "
+                    "on its own is a link to one record, not a list"
+                ],
+            )
