@@ -39,14 +39,12 @@ from typing import Any, Iterator, Mapping, NoReturn, Optional, Sequence, Tuple
 import psycopg2
 from gramps.gen.errors import HandleError
 from gramps.gen.proxy.proxybase import ProxyDbBase
-from marshmallow import Schema, validate
-from webargs import fields as wf
-
 from gramps_object_query_language.evaluator import (
     GETTER_BY_TABLE,
     RawDataReader,
     resolve_column_ref,
 )
+from gramps_object_query_language.functions import QueryFunction
 from gramps_object_query_language.proxied_query import run_query_with_total
 from gramps_object_query_language.query import (
     CITATION,
@@ -77,6 +75,8 @@ from gramps_object_query_language.query_lang import (
     parse_order_by_entry,
     parse_select_entry,
 )
+from marshmallow import Schema, validate
+from webargs import fields as wf
 
 from ...auth.const import PERM_VIEW_PRIVATE
 from ..access import RestrictedDb
@@ -90,6 +90,7 @@ from .db_backend import (
     is_sqlite,
     resolve_collation,
 )
+from .query_functions import query_functions
 from .schemas import ObjectQueryResponseSchema
 
 
@@ -126,6 +127,11 @@ class QueryBodyArgs(Schema):
             "description": 'Which rows to return: an "almost Python" expression, '
             "e.g. \"gender == Person.MALE and surname == 'Smith'\". The grammar "
             "is gramps-object-query-language's; see its docs/where_expr.md. "
+            "It can also call ancestors(...) and descendants(...), naming the "
+            "starting person by gramps_id= or handle=, with optional "
+            "generations= (1 to 50, default all) and blood_only= (birth links "
+            "only), e.g. \"handle in ancestors(gramps_id='I0044', generations=3)\". "
+            "Each reaches at most 10,000 people. "
             "Omitted, every row is returned."
         },
     )
@@ -239,13 +245,17 @@ def _abort_invalid_query(error: Exception, field: Optional[str] = None) -> NoRet
 
 
 def _parse_select_entry(
-    raw: str, spec: ObjectTypeSpec, env: Optional[Mapping[str, Any]] = None
+    raw: str,
+    spec: ObjectTypeSpec,
+    env: Optional[Mapping[str, Any]] = None,
+    functions: Sequence[QueryFunction] = (),
 ) -> Tuple[SelectRef, str]:
     """Parse one `select` entry into `(column_ref, response_key)`, using
     `query_lang.parse_select_entry`: a flat column (`gramps_id`), a path
     (`birth.place.title`, `primary_name.surname_list[0].surname`), or a
     `count(relationship[, condition])` call, each optionally followed by
-    `as <key>`. `env` supplies `Env.NAME` values, as in `where_expr`.
+    `as <key>`. `env` supplies `Env.NAME` values and `functions` the
+    functions it can call (`ancestors(...)`), as in `where_expr`.
 
     `as handle` is rejected unless the entry *is* the real `handle` column
     -- the response's `handle` key is what `next_after` is read from (see
@@ -253,7 +263,7 @@ def _parse_select_entry(
     error.
     """
     try:
-        column, key = parse_select_entry(spec, raw, env)
+        column, key = parse_select_entry(spec, raw, env, functions)
     except QueryLangError as error:
         raise QueryError(str(error)) from error
     _check_response_key(key, column)
@@ -261,7 +271,10 @@ def _parse_select_entry(
 
 
 def _parse_select(
-    args: dict, spec: ObjectTypeSpec, env: Optional[Mapping[str, Any]] = None
+    args: dict,
+    spec: ObjectTypeSpec,
+    env: Optional[Mapping[str, Any]] = None,
+    functions: Sequence[QueryFunction] = (),
 ) -> list[Tuple[SelectRef, str]]:
     """Parse the `select` strings (see `_parse_select_entry`), or every
     column of the type when `select` is omitted. A bad entry raises an
@@ -273,7 +286,7 @@ def _parse_select(
     parsed = []
     for index, raw in enumerate(entries):
         try:
-            parsed.append(_parse_select_entry(raw, spec, env))
+            parsed.append(_parse_select_entry(raw, spec, env, functions))
         except QueryError as error:
             raise InvalidQueryArgument(str(error), "select", index) from error
     try:
@@ -284,7 +297,10 @@ def _parse_select(
 
 
 def _parse_order_by(
-    args: dict, spec: ObjectTypeSpec, env: Optional[Mapping[str, Any]] = None
+    args: dict,
+    spec: ObjectTypeSpec,
+    env: Optional[Mapping[str, Any]] = None,
+    functions: Sequence[QueryFunction] = (),
 ) -> Sequence[OrderBy]:
     """Parse the `order_by` strings, one by one with GOQL's
     `parse_order_by_entry` so a bad one can be named by its index. A sort
@@ -295,7 +311,7 @@ def _parse_order_by(
     order_by = []
     for index, entry in enumerate(args.get("order_by") or []):
         try:
-            order_by.append(parse_order_by_entry(spec, entry, env))
+            order_by.append(parse_order_by_entry(spec, entry, env, functions))
         except (QueryLangError, QueryError) as error:
             raise InvalidQueryArgument(str(error), "order_by", index) from error
     return order_by
@@ -320,10 +336,14 @@ def _check_no_duplicate_keys(parsed_select: Sequence[Tuple[SelectRef, str]]) -> 
 
 
 def _build_where(
-    args: dict, spec: ObjectTypeSpec, env: Optional[Mapping[str, Any]] = None
+    args: dict,
+    spec: ObjectTypeSpec,
+    env: Optional[Mapping[str, Any]] = None,
+    functions: Sequence[QueryFunction] = (),
 ):
     """Compile `where_expr`, if given, into a `query.py` WHERE expression,
-    with `env` supplying its `Env.NAME` values.
+    with `env` supplying its `Env.NAME` values and `functions` the
+    functions it can call (`ancestors(...)`, see `query_functions.py`).
 
     The parsing and translation are all GOQL's (`compile_expr_for_spec`);
     the endpoint already knows its own type from `self.spec`, so the client
@@ -333,7 +353,7 @@ def _build_where(
     if not where_expr:
         return None
     try:
-        return compile_expr_for_spec(spec, where_expr, env=env)
+        return compile_expr_for_spec(spec, where_expr, env=env, functions=functions)
     except (QueryLangError, QueryError) as error:
         _abort_invalid_query(error, "where_expr")
 
@@ -632,8 +652,9 @@ class ObjectQueryResource(ProtectedResource):
         treeid = _resolve_treeid(basedb)
 
         env = _request_env(args)
+        functions = query_functions(basedb)
         try:
-            order_by = _parse_order_by(args, self.spec, env)
+            order_by = _parse_order_by(args, self.spec, env, functions)
         except QueryError as error:
             _abort_invalid_query(error)
 
@@ -657,7 +678,7 @@ class ObjectQueryResource(ProtectedResource):
 
         dialect = _resolve_dialect(basedb)
         try:
-            parsed_select = _parse_select(args, self.spec, env)
+            parsed_select = _parse_select(args, self.spec, env, functions)
             fetch_refs = [ref for ref, _ in parsed_select]
             fetch_keys = [key for _, key in parsed_select]
             if not any(ref == "handle" for ref in fetch_refs):
@@ -671,7 +692,7 @@ class ObjectQueryResource(ProtectedResource):
             # trimmed back off below and never reaches the response.
             query = Query(
                 select=fetch_refs,
-                where=_build_where(args, self.spec, env),
+                where=_build_where(args, self.spec, env, functions),
                 order_by=order_by,
                 limit=args["limit"] + 1,
                 after=after,
@@ -756,10 +777,12 @@ class ObjectQueryResource(ProtectedResource):
                 "path (no COLLATE equivalent there)",
             )
         env = _request_env(args)
+        # read through the proxy `db`, so it decides who the walks can reach
+        functions = query_functions(db)
         try:
-            order_by = _parse_order_by(args, self.spec, env)
-            where = _build_where(args, self.spec, env)
-            parsed_select = _parse_select(args, self.spec, env)
+            order_by = _parse_order_by(args, self.spec, env, functions)
+            where = _build_where(args, self.spec, env, functions)
+            parsed_select = _parse_select(args, self.spec, env, functions)
             _check_env_used(args, env)
         except QueryError as error:
             _abort_invalid_query(error)
