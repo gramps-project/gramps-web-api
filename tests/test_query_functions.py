@@ -196,7 +196,7 @@ def test_a_hidden_start_is_the_same_as_a_missing_one(tree, guest_db):
 
 def test_too_many_people_is_an_error_the_writer_sees(tree, monkeypatch):
     db, _ = tree
-    monkeypatch.setattr(query_functions_module, "MAX_PEOPLE", 3)
+    monkeypatch.setattr(query_functions_module, "MAX_HANDLES", 3)
     with pytest.raises(QueryFunctionError) as raised:
         _call(db, "ancestors", gramps_id="K1")
     assert str(raised.value) == (
@@ -208,6 +208,74 @@ def test_too_many_people_is_an_error_the_writer_sees(tree, monkeypatch):
         compile_expr_for_spec(
             PERSON, "handle in ancestors(gramps_id='K1')", functions=query_functions(db)
         )
+
+
+def test_one_querys_calls_share_the_limit(tree, monkeypatch):
+    """The limit is on all of one query's calls together, since every
+    handle they return is bound into its SQL; a call repeated with the
+    same arguments counts once."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_HANDLES", 4)
+    # ancestors(K1, generations=1) is dad and mom: 2, however often written
+    compile_expr_for_spec(
+        PERSON,
+        "handle in ancestors(gramps_id='K1', generations=1)"
+        " or handle in ancestors(gramps_id='K1', generations=1)"
+        " or handle in ancestors(gramps_id='K1', generations=1)",
+        functions=query_functions(db),
+    )
+    # descendants(G1) is dad, mom, kid and the adoptee: 4 on its own, 6 with
+    # the 2 above
+    assert len(_call(db, "descendants", gramps_id="G1")) == 4
+    with pytest.raises(QueryLangError) as raised:
+        compile_expr_for_spec(
+            PERSON,
+            "handle in ancestors(gramps_id='K1', generations=1)"
+            " or handle in descendants(gramps_id='G1')",
+            functions=query_functions(db),
+        )
+    assert "and this query's other calls reached more than 4 records together" in (
+        str(raised.value)
+    )
+
+
+def test_no_generations_means_all_of_them():
+    """Without generations= a walk goes as deep as the tree does, past any
+    fixed number of generations; generations= has no upper bound."""
+    apply_patches()
+    db = make_database("sqlite")
+    db.load(":memory:")
+    depth = 60
+    with DbTxn("line", db) as trans:
+        line = []
+        for number in range(depth + 1):
+            person = Person()
+            person.set_gramps_id(f"L{number}")
+            db.add_person(person, trans)
+            line.append(person)
+        # L0 is the child of L1, the child of L2, ...
+        for child, parent in zip(line, line[1:]):
+            family = Family()
+            family.set_father_handle(parent.handle)
+            ref = ChildRef()
+            ref.set_reference_handle(child.handle)
+            family.add_child_ref(ref)
+            db.add_family(family, trans)
+            child.add_parent_family_handle(family.handle)
+            db.commit_person(child, trans)
+            parent.add_family_handle(family.handle)
+            db.commit_person(parent, trans)
+    try:
+        assert len(_call(db, "ancestors", gramps_id="L0")) == depth
+        assert len(_call(db, "descendants", gramps_id=f"L{depth}")) == depth
+        where = compile_expr_for_spec(
+            PERSON,
+            "handle in ancestors(gramps_id='L0', generations=55)",
+            functions=query_functions(db),
+        )
+        assert len(where.values) == 55
+    finally:
+        db.close()
 
 
 def test_one_list_walks_each_call_once(tree, monkeypatch):
@@ -367,7 +435,7 @@ def test_a_private_place_stops_the_walk(places, guest_places):
 
 def test_too_many_places_is_an_error_the_writer_sees(places, monkeypatch):
     db, _ = places
-    monkeypatch.setattr(query_functions_module, "MAX_PLACES", 2)
+    monkeypatch.setattr(query_functions_module, "MAX_HANDLES", 2)
     with pytest.raises(QueryFunctionError) as raised:
         _call(db, "enclosed_by", gramps_id="U0")
     assert str(raised.value) == (

@@ -129,14 +129,14 @@ class QueryBodyArgs(Schema):
             "is gramps-object-query-language's; see its docs/where_expr.md. "
             "It can also call ancestors(...) and descendants(...), naming the "
             "starting person by gramps_id= or handle=, with optional "
-            "generations= (1 to 50, default all) and blood_only= (birth links "
-            "only), e.g. \"handle in ancestors(gramps_id='I0044', generations=3)\". "
-            "Each reaches at most 10,000 people. "
+            "generations= (at least 1, default all) and blood_only= (birth "
+            "links only), e.g. \"handle in ancestors(gramps_id='I0044', "
+            'generations=3)". '
             "Likewise enclosed_by(...) (every place inside a place, at any "
             "depth) and encloses(...) (every place around it), naming the "
             "starting place by gramps_id= or handle=, e.g. "
-            "\"place in enclosed_by(gramps_id='P0042')\"; each reaches at most "
-            "10,000 places. "
+            "\"place in enclosed_by(gramps_id='P0042')\". All of one "
+            "request's calls together reach at most 10,000 people and places. "
             "Omitted, every row is returned."
         },
     )

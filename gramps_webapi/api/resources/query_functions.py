@@ -71,18 +71,16 @@ from gramps_object_query_language.functions import (
 from ...future_gramps.relationship_path import FamilyLinkGraph
 from ...types import Handle
 
-#: The most generations a call may climb or descend; also the default, so
-#: `ancestors(gramps_id=...)` alone means all of them.
-MAX_GENERATIONS = 50
+#: The most handles all of one query's calls may return together. Each
+#: handle is bound into the query's SQL as a parameter of its own, so this
+#: keeps a query well under SQLite's limit on them (32,766 in a stock
+#: build), keeps the SQL quick, and bounds how much one request can make
+#: the server walk. A call repeated with the same arguments counts once.
+MAX_HANDLES = 10_000
 
-#: The most people one call may return. A query's list of handles is bound
-#: into its SQL, so a much longer one makes every query using it slow.
-MAX_PEOPLE = 10_000
-
-#: The most places one call may return, for the same reason.
-MAX_PLACES = 10_000
-
-_GENERATIONS = Param("generations", int, MAX_GENERATIONS, min=1, max=MAX_GENERATIONS)
+#: No `generations=` means every generation; MAX_HANDLES still ends a walk
+#: that reaches too many people.
+_GENERATIONS = Param("generations", int, None, min=1)
 _BLOOD_ONLY = Param("blood_only", bool, False)
 
 # only used for the codes parent_code returns
@@ -131,24 +129,40 @@ def _start(
     return person.handle if person else None
 
 
+def _too_many(name: str, kind: str, limit: int, hint: str) -> QueryFunctionError:
+    """The error for a walk that reached more than `limit` records, `limit`
+    being what is left of MAX_HANDLES after the query's other calls."""
+    if limit == MAX_HANDLES:
+        return QueryFunctionError(
+            f"{name}() reached more than {MAX_HANDLES:,} {kind}; {hint}"
+        )
+    return QueryFunctionError(
+        f"{name}() and this query's other calls reached more than "
+        f"{MAX_HANDLES:,} records together; {hint}, or call fewer functions"
+    )
+
+
 def _walk(
     name: str,
     db: Any,
     step: Callable[[FamilyLinkGraph, Handle, bool], List[Handle]],
     gramps_id: Optional[str],
     handle: Optional[str],
-    generations: int,
+    generations: Optional[int],
     blood_only: bool,
+    limit: int,
 ) -> List[Handle]:
-    """Everyone `generations` steps or fewer from the starting person, not
-    counting them, each once however many ways they are reached."""
+    """Everyone `generations` steps or fewer from the starting person (all
+    generations if `None`), not counting them, each once however many ways
+    they are reached. Raises QueryFunctionError past `limit` people."""
     start = _start(db, gramps_id, handle)
     if start is None:
         return []
     graph = FamilyLinkGraph.from_db(db)
     seen = {start}
     layer = [start]
-    for _ in range(generations):
+    climbed = 0
+    while layer and (generations is None or climbed < generations):
         # a whole generation is read at once
         graph.read(layer)
         next_layer = []
@@ -157,14 +171,15 @@ def _walk(
                 if other not in seen:
                     seen.add(other)
                     next_layer.append(other)
-        if len(seen) - 1 > MAX_PEOPLE:
-            raise QueryFunctionError(
-                f"{name}() reached more than {MAX_PEOPLE:,} people; "
-                f"give fewer generations, e.g. generations=5"
-            )
-        if not next_layer:
-            break
+                    if len(seen) - 1 > limit:
+                        raise _too_many(
+                            name,
+                            "people",
+                            limit,
+                            "give fewer generations, e.g. generations=5",
+                        )
         layer = next_layer
+        climbed += 1
     seen.discard(start)
     return sorted(seen)
 
@@ -203,10 +218,11 @@ def _walk_places(
     step: Callable[[Any, Place], Iterator[Place]],
     gramps_id: Optional[str],
     handle: Optional[str],
+    limit: int,
 ) -> List[Handle]:
     """Every place reached from the starting place, at any depth, not
     counting it, each once however many ways it is reached (and however
-    the places loop)."""
+    the places loop). Raises QueryFunctionError past `limit` places."""
     start = _start_record(db, "place", gramps_id, handle)
     if start is None:
         return []
@@ -219,11 +235,10 @@ def _walk_places(
                 if other.handle not in seen:
                     seen.add(other.handle)
                     next_layer.append(other)
-        if len(seen) - 1 > MAX_PLACES:
-            raise QueryFunctionError(
-                f"{name}() reached more than {MAX_PLACES:,} places; "
-                f"start from a smaller place"
-            )
+                    if len(seen) - 1 > limit:
+                        raise _too_many(
+                            name, "places", limit, "start from a smaller place"
+                        )
         layer = next_layer
     seen.discard(start.handle)
     return sorted(seen)
@@ -234,23 +249,32 @@ def query_functions(db: Any) -> List[QueryFunction]:
     through `db`, for GOQL's
     `functions=`. Make one list per request: it remembers each call's
     answer, so a call written in both `where_expr` and `select` walks the
-    tree once.
+    tree once, and its calls share MAX_HANDLES between them.
 
     With `db=None` the calls answer an empty list without reading anything,
     for checking an expression's arguments before it's run.
     """
     answers: Dict[Tuple[Any, ...], List[Handle]] = {}
 
+    def left() -> int:
+        """What is left of MAX_HANDLES after the answers so far."""
+        return MAX_HANDLES - sum(len(answer) for answer in answers.values())
+
     def function(name, step, help_text):
-        def call(
-            gramps_id=None, handle=None, generations=MAX_GENERATIONS, blood_only=False
-        ):
+        def call(gramps_id=None, handle=None, generations=None, blood_only=False):
             if db is None:
                 return []
             key = (name, gramps_id, handle, generations, blood_only)
             if key not in answers:
                 answers[key] = _walk(
-                    name, db, step, gramps_id, handle, generations, blood_only
+                    name,
+                    db,
+                    step,
+                    gramps_id,
+                    handle,
+                    generations,
+                    blood_only,
+                    left(),
                 )
             return answers[key]
 
@@ -264,7 +288,7 @@ def query_functions(db: Any) -> List[QueryFunction]:
                 return []
             key = (name, gramps_id, handle)
             if key not in answers:
-                answers[key] = _walk_places(name, db, step, gramps_id, handle)
+                answers[key] = _walk_places(name, db, step, gramps_id, handle, left())
             return answers[key]
 
         return QueryFunction(name, "Place", (), "Place", call, help_text)
