@@ -29,6 +29,7 @@ import sqlite3
 import uuid
 
 import pytest
+import sqlalchemy as sa
 
 from gramps_webapi.api.search import schema
 from gramps_webapi.api.search.indexer import SearchIndexer
@@ -291,6 +292,35 @@ def test_chunks(indexer):
     )
     assert sizes == [10, 10, 5]
     assert indexer.count(include_private=True) == 25
+
+
+def test_more_handles_than_sql_variables(indexer):
+    """Adding or deleting more objects at once than the database allows SQL
+    variables in one statement: a full reindex adds a tenth of the tree at a
+    time, which in a large tree is more than SQLite's 32766.
+    """
+    if indexer.dialect == "sqlite":
+        # lower the limit to SQLite's old default, so the test doesn't
+        # depend on how SQLite was compiled
+        def limit_variables(dbapi_connection, _record):
+            dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+        sa.event.listen(indexer.engine, "connect", limit_variables)
+        indexer.engine.dispose()
+    try:
+        n = 2500
+        events = [event(f"E{i}", "x") for i in range(n)]
+        indexer._add_objects(events)
+        # adding them again first deletes all their previous rows at once
+        indexer._add_objects(events)
+        assert indexer.count(include_private=True) == n
+        with indexer._write() as conn, conn.begin():
+            indexer._delete(conn, [f"E{i}" for i in range(n)])
+        assert indexer.count(include_private=True) == 0
+    finally:
+        if indexer.dialect == "sqlite":
+            sa.event.remove(indexer.engine, "connect", limit_variables)
+            indexer.engine.dispose()
 
 
 def test_sifts_tables_dropped(tmp_path):
