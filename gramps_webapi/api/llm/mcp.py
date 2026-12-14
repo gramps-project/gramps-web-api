@@ -135,8 +135,9 @@ class _RunContext:
 
 
 @cache
-def _tools() -> dict[str, Tool]:
-    return {tool.name: tool for tool in map(Tool, READ_TOOLS + PROPOSE_TOOLS)}
+def _tools() -> dict[str, Tool[AgentDeps]]:
+    tools: list[Tool[AgentDeps]] = [Tool(func) for func in READ_TOOLS + PROPOSE_TOOLS]
+    return {tool.name: tool for tool in tools}
 
 
 def _is_propose(name: str) -> bool:
