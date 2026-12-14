@@ -62,7 +62,7 @@ from gramps.gen.lib import (
 from gramps.gen.lib.grampstype import GrampsType
 from gramps.gen.utils.id import create_id
 from gramps.gen.utils.place import conv_lat_lon
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic_ai import RunContext
 
 from ...types import TransactionJson
@@ -70,7 +70,7 @@ from ..dry_run import dry_run
 from ..resources.delete import delete_object_in_transaction
 from ..resources.util import add_object, update_object
 from ..util import get_logger
-from .deps import AgentDeps, Change
+from .deps import AgentDeps, Change, Recipe
 from .tools import log_tool_call
 
 WRITE_PROPOSALS_PROMPT = """
@@ -681,7 +681,7 @@ def _effect(transaction: TransactionJson) -> list[tuple]:
 def _propose(
     ctx: RunContext[AgentDeps],
     tool: str,
-    change: Change,
+    recipe: Recipe,
     summaries: list[str],
 ) -> TransactionJson | str:
     """Add a change to the proposal if all changes so far can be applied.
@@ -694,7 +694,7 @@ def _propose(
         return "Proposing changes is not enabled."
     if ctx.deps.progress_callback:
         ctx.deps.progress_callback(tool, "Preparing changes...")
-    changes = [*proposal.changes, change]
+    changes = [*proposal.changes, build_change(recipe)]
 
     def apply(db: DbWriteBase, trans: DbTxn) -> None:
         for each in changes:
@@ -711,6 +711,7 @@ def _propose(
     if _effect(transaction) == _effect(proposal.transaction):
         return "Nothing was proposed: this would not change anything."
     proposal.changes = changes
+    proposal.recipes = [*proposal.recipes, recipe]
     proposal.summaries.extend(summaries)
     proposal.transaction = transaction
     return transaction
@@ -791,22 +792,62 @@ def _delete_change(object_type: str, gramps_id: str) -> Change:
     return change
 
 
+_OBJECT_DATA: TypeAdapter[ObjectData] = TypeAdapter(ObjectData)
+
+
+def _dump(data: ObjectData) -> dict[str, Any]:
+    """The given fields of the data, to be stored in a recipe."""
+    return data.model_dump(mode="json", exclude_none=True)
+
+
+def build_change(recipe: Recipe) -> Change:
+    """The change a recipe describes.
+
+    Recipes can be stored, so a proposal can be rebuilt in a later request.
+    The data is validated again, and new objects keep their handles.
+    """
+    op = recipe["op"]
+    if op == "list":
+        return _list_change(
+            [(build_change(item), item.get("handle", "")) for item in recipe["items"]]
+        )
+    if op == "delete":
+        return _delete_change(recipe["object_type"], recipe["gramps_id"])
+    data = _OBJECT_DATA.validate_python(recipe["data"])
+    if op == "add":
+        return _add_change(data, recipe["handle"])
+    return _update_change(data, recipe["gramps_id"])
+
+
+def _add_recipe(data: ObjectData) -> Recipe:
+    """The recipe of adding a new object, with a new handle."""
+    return {"op": "add", "data": _dump(data), "handle": create_id()}
+
+
+def _update_recipe(data: ObjectData, gramps_id: str) -> Recipe:
+    return {"op": "update", "data": _dump(data), "gramps_id": gramps_id}
+
+
+def _delete_recipe(object_type: str, gramps_id: str) -> Recipe:
+    return {"op": "delete", "object_type": object_type, "gramps_id": gramps_id}
+
+
 def _add(ctx: RunContext[AgentDeps], data: ObjectData) -> str:
     """Propose adding a new object."""
     try:
         _check_add(data)
     except ProposalError as exc:
         return f"Nothing was proposed: {exc}"
-    handle = create_id()
+    recipe = _add_recipe(data)
     result = _propose(
         ctx,
         "propose_change",
-        _add_change(data, handle),
+        recipe,
         [f"Add {data.object_type}: {_describe(data)}"],
     )
     if isinstance(result, str):
         return result
-    gramps_id = _new_gramps_id(result, handle)
+    gramps_id = _new_gramps_id(result, recipe["handle"])
     return f"Proposed (not applied yet): add {data.object_type} {gramps_id}."
 
 
@@ -817,7 +858,7 @@ def _update(ctx: RunContext[AgentDeps], data: ObjectData, gramps_id: str) -> str
     except ProposalError as exc:
         return f"Nothing was proposed: {exc}"
     summary = f"Change {data.object_type} {gramps_id}: {_describe(data)}"
-    result = _propose(ctx, "propose_change", _update_change(data, gramps_id), [summary])
+    result = _propose(ctx, "propose_change", _update_recipe(data, gramps_id), [summary])
     if isinstance(result, str):
         return result
     return f"Proposed (not applied yet): change {data.object_type} {gramps_id}."
@@ -878,7 +919,7 @@ def propose_delete(
     """
     summary = f"Delete {object_type} {gramps_id}"
     result = _propose(
-        ctx, "propose_delete", _delete_change(object_type, gramps_id), [summary]
+        ctx, "propose_delete", _delete_recipe(object_type, gramps_id), [summary]
     )
     if isinstance(result, str):
         return result
@@ -977,29 +1018,29 @@ def propose_changes(
         What was proposed, with the Gramps IDs of new records, or why nothing
         was proposed.
     """
-    items: list[tuple[Change, str]] = []
+    items: list[Recipe] = []
     for number, item in enumerate(changes, 1):
         try:
             if isinstance(item, DeleteItem):
-                items.append((_delete_change(item.object_type, item.gramps_id), ""))
+                items.append(_delete_recipe(item.object_type, item.gramps_id))
             elif item.gramps_id:
                 _check_update(item.data)
-                items.append((_update_change(item.data, item.gramps_id), ""))
+                items.append(_update_recipe(item.data, item.gramps_id))
             else:
                 _check_add(item.data)
-                handle = create_id()
-                items.append((_add_change(item.data, handle), handle))
+                items.append(_add_recipe(item.data))
         except ProposalError as exc:
             return f"Nothing was proposed: Change {number}: {exc}"
-    result = _propose(ctx, "propose_changes", _list_change(items), [])
+    result = _propose(ctx, "propose_changes", {"op": "list", "items": items}, [])
     if isinstance(result, str):
         return result
     gramps_ids = {
-        f"#{number}": _new_gramps_id(result, handle)
-        for number, (_, handle) in enumerate(items, 1)
-        if handle
+        f"#{number}": _new_gramps_id(result, item["handle"])
+        for number, item in enumerate(items, 1)
+        if item["op"] == "add"
     }
     # the summaries are only known now, with the new Gramps IDs
+    assert ctx.deps.proposal is not None  # else _propose returned an error
     ctx.deps.proposal.summaries.extend(_summary(item, gramps_ids) for item in changes)
     lines = []
     for number, item in enumerate(changes, 1):
