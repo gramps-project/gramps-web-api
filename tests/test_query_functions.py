@@ -239,6 +239,112 @@ def test_one_querys_calls_share_the_limit(tree, monkeypatch):
     )
 
 
+# --- several starting people ----------------------------------------------
+
+DADS_AND_MOMS_ANCESTORS = {"grandpa", "grandma", "step_grandma", "great_grandpa"}
+
+
+@pytest.mark.parametrize(
+    "name, arguments, expected",
+    [
+        # everyone either one reaches; grandpa, reached from both, once
+        ("ancestors", {"gramps_id": ("D1", "M1")}, DADS_AND_MOMS_ANCESTORS),
+        (
+            "descendants",
+            {"gramps_id": ("G0", "G3"), "generations": 1},
+            {"grandma", "mom"},
+        ),
+        # a starting person another one reaches is in the answer
+        ("ancestors", {"gramps_id": ("K1", "D1")}, ALL_ANCESTORS),
+        ("descendants", {"gramps_id": ("G1", "D1")}, {"dad", "mom", "kid", "adoptee"}),
+        # one not reached from another isn't
+        (
+            "ancestors",
+            {"gramps_id": ("D1", "M1"), "generations": 1},
+            {"grandpa", "grandma", "step_grandma"},
+        ),
+        # a tuple of one is the same as the string; a missing start drops out
+        ("ancestors", {"gramps_id": ("K1",)}, ALL_ANCESTORS),
+        ("ancestors", {"gramps_id": ("NOPE", "M1")}, {"grandpa", "step_grandma"}),
+        ("ancestors", {"gramps_id": ()}, set()),
+    ],
+)
+def test_walks_from_several(tree, name, arguments, expected):
+    db, handles = tree
+    found = _call(db, name, **arguments)
+    assert _keys(handles, found) == expected
+    assert found == sorted(set(found))
+
+
+def test_several_by_handle_are_the_same_as_by_gramps_id(tree):
+    db, handles = tree
+    assert _call(db, "ancestors", handle=(handles["dad"], handles["mom"])) == _call(
+        db, "ancestors", gramps_id=("D1", "M1")
+    )
+
+
+def test_a_hidden_start_among_several_drops_out(tree, guest_db):
+    """Private `grandma` is neither a start nor reached: dad's only visible
+    ancestor is grandpa, and great_grandpa is only above grandma."""
+    _, handles = tree
+    assert _keys(handles, _call(guest_db, "ancestors", gramps_id=("G2", "D1"))) == {
+        "grandpa"
+    }
+
+
+def test_several_starts_count_each_person_once_toward_the_limit(tree, monkeypatch):
+    """dad's ancestors (3) and mom's (2) are 5 written as two calls, but
+    grandpa is both: 4 people from one call."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_HANDLES", 4)
+    compile_expr_for_spec(
+        PERSON,
+        "handle in ancestors(gramps_id=['D1', 'M1'])",
+        functions=query_functions(db),
+    )
+    with pytest.raises(QueryLangError, match="reached more than 4 records together"):
+        compile_expr_for_spec(
+            PERSON,
+            "handle in ancestors(gramps_id='D1') or handle in ancestors(gramps_id='M1')",
+            functions=query_functions(db),
+        )
+
+
+def test_a_list_in_goql_is_one_walk(tree, monkeypatch):
+    db, handles = tree
+    walks = []
+    walk = query_functions_module._walk
+    monkeypatch.setattr(
+        query_functions_module,
+        "_walk",
+        lambda *a, **k: walks.append(a) or walk(*a, **k),
+    )
+    where = compile_expr_for_spec(
+        PERSON,
+        "handle in ancestors(gramps_id=['M1', 'D1', 'M1'])",
+        functions=query_functions(db),
+    )
+    assert len(walks) == 1
+    assert walks[0][3] == ("D1", "M1")
+    assert where is not None
+
+
+def test_at_most_max_start_people(tree, monkeypatch):
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_START", 2)
+    with pytest.raises(QueryLangError, match="starts from at most 2 people at once"):
+        compile_expr_for_spec(
+            PERSON,
+            "handle in ancestors(gramps_id=['D1', 'M1', 'K1'])",
+            functions=query_functions(db),
+        )
+
+
+def test_the_places_still_take_one():
+    [enclosed_by] = [f for f in query_functions(None) if f.name == "enclosed_by"]
+    assert enclosed_by.max_start == 1
+
+
 def test_no_generations_means_all_of_them():
     """Without generations= a walk goes as deep as the tree does, past any
     fixed number of generations; generations= has no upper bound."""

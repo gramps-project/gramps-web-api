@@ -24,6 +24,7 @@ through places.
     handle in ancestors(gramps_id='I0044')
     father in descendants(handle=Env.HOME_PERSON, generations=3)
     handle in ancestors(gramps_id='I0044', blood_only=True)
+    handle in descendants(gramps_id=['I0044', 'I0051'])
     place in enclosed_by(gramps_id='P0042')
     handle in encloses(gramps_id='P0101')
 
@@ -37,6 +38,12 @@ the tree. A person the user can't see is left out, and so is everyone
 reached only through them: the walk stops there. A starting person who is
 hidden gets the same empty answer as one who doesn't exist. Only handles
 are returned.
+
+`ancestors` and `descendants` can start from several people at once, up to
+MAX_START: the walk then starts from all of them together, so ancestry
+they share is read once, and each person found is returned once. A
+starting person is in the answer when another one reaches them (in
+`ancestors(gramps_id=['kid', 'dad'])`, dad is kid's ancestor).
 
 `blood_only=True` follows only birth links -- a child's `frel`/`mrel` of
 Birth -- leaving out adoptive, step and foster parents and children. It is
@@ -57,7 +64,7 @@ person does.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from gramps.gen.errors import HandleError
 from gramps.gen.lib import Place
@@ -71,12 +78,20 @@ from gramps_object_query_language.functions import (
 from ...future_gramps.relationship_path import FamilyLinkGraph
 from ...types import Handle
 
+#: `gramps_id=`/`handle=` as GOQL passes them: a tuple, or (called
+#: directly) one string; `None` for the one not given.
+Starts = Optional[Union[str, Tuple[str, ...]]]
+
 #: The most handles all of one query's calls may return together. Each
 #: handle is bound into the query's SQL as a parameter of its own, so this
 #: keeps a query well under SQLite's limit on them (32,766 in a stock
 #: build), keeps the SQL quick, and bounds how much one request can make
 #: the server walk. A call repeated with the same arguments counts once.
 MAX_HANDLES = 10_000
+
+#: The most people one `ancestors`/`descendants` call may start from. Each
+#: is looked up before the walk; the walk itself is bounded by MAX_HANDLES.
+MAX_START = 1_000
 
 #: No `generations=` means every generation; MAX_HANDLES still ends a walk
 #: that reaches too many people.
@@ -121,12 +136,23 @@ def _start_record(
         return None
 
 
-def _start(
-    db: Any, gramps_id: Optional[str], handle: Optional[str]
-) -> Optional[Handle]:
-    """The starting person's handle, or `None` -- see `_start_record`."""
-    person = _start_record(db, "person", gramps_id, handle)
-    return person.handle if person else None
+def _starts(db: Any, gramps_id: Starts, handle: Starts) -> List[Handle]:
+    """The starting people's handles, in order, leaving out any that don't
+    exist or the user can't see -- see `_start_record`. GOQL passes a
+    tuple; one string is taken as a tuple of one."""
+    by_id = gramps_id is not None
+    names = gramps_id if by_id else handle
+    if isinstance(names, str):
+        names = (names,)
+    starts: Dict[Handle, None] = {}  # in order, each once
+    for name in names or ():
+        if by_id:
+            person = _start_record(db, "person", name, None)
+        else:
+            person = _start_record(db, "person", None, name)
+        if person is not None:
+            starts[person.handle] = None
+    return list(starts)
 
 
 def _too_many(name: str, kind: str, limit: int, hint: str) -> QueryFunctionError:
@@ -146,21 +172,25 @@ def _walk(
     name: str,
     db: Any,
     step: Callable[[FamilyLinkGraph, Handle, bool], List[Handle]],
-    gramps_id: Optional[str],
-    handle: Optional[str],
+    gramps_id: Starts,
+    handle: Starts,
     generations: Optional[int],
     blood_only: bool,
     limit: int,
 ) -> List[Handle]:
-    """Everyone `generations` steps or fewer from the starting person (all
-    generations if `None`), not counting them, each once however many ways
-    they are reached. Raises QueryFunctionError past `limit` people."""
-    start = _start(db, gramps_id, handle)
-    if start is None:
+    """Everyone `generations` steps or fewer from any of the starting
+    people (all generations if `None`), each once however many ways they
+    are reached. A starting person is left out unless another one reaches
+    them; one starting person alone is always left out. Raises
+    QueryFunctionError past `limit` people."""
+    starts = _starts(db, gramps_id, handle)
+    if not starts:
         return []
     graph = FamilyLinkGraph.from_db(db)
-    seen = {start}
-    layer = [start]
+    # `seen`: walked already, or about to be; `found`: the answer
+    seen = set(starts)
+    found: set = set()
+    layer = starts
     climbed = 0
     while layer and (generations is None or climbed < generations):
         # a whole generation is read at once
@@ -168,20 +198,24 @@ def _walk(
         next_layer = []
         for person in layer:
             for other in step(graph, person, blood_only):
-                if other not in seen:
-                    seen.add(other)
-                    next_layer.append(other)
-                    if len(seen) - 1 > limit:
+                if other not in found:
+                    found.add(other)
+                    if len(found) > limit:
                         raise _too_many(
                             name,
                             "people",
                             limit,
                             "give fewer generations, e.g. generations=5",
                         )
+                if other not in seen:
+                    seen.add(other)
+                    next_layer.append(other)
         layer = next_layer
         climbed += 1
-    seen.discard(start)
-    return sorted(seen)
+    if len(starts) == 1:
+        # as before lists: not even if a loop in the tree leads back to them
+        found.discard(starts[0])
+    return sorted(found)
 
 
 def _visible_place(db: Any, handle: Handle) -> Optional[Place]:
@@ -279,7 +313,13 @@ def query_functions(db: Any) -> List[QueryFunction]:
             return answers[key]
 
         return QueryFunction(
-            name, "Person", (_GENERATIONS, _BLOOD_ONLY), "Person", call, help_text
+            name,
+            "Person",
+            (_GENERATIONS, _BLOOD_ONLY),
+            "Person",
+            call,
+            help_text,
+            max_start=MAX_START,
         )
 
     def place_function(name, step, help_text):
