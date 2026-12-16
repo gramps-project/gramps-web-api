@@ -324,11 +324,22 @@ class TestRelationPaths(unittest.TestCase):
 
     def test_get_relation_paths_parameter_blood_only(self):
         """Test blood-only paths go up, at most once sideways, then down."""
-        rv = check_success(self, self.url + "?blood_only=true&max=10")
+        url = TEST_URL + "B8TJQC53HJXOGXK8F7/C7WJQCN97IE7EBWY8H/paths"
+        rv = check_success(self, url + "?blood_only=true&max=10")
         self.assertTrue(rv)
         for path in rv:
             links = "".join(step["link"][0] for step in path["steps"][1:])
             self.assertRegex(links, r"^p*s?c*$")
+            for step in path["steps"][1:]:
+                self.assertNotIn("step", step["relationship_string"])
+
+    def test_get_relation_paths_parameter_blood_only_by_birth(self):
+        """Test blood-only paths leave out links that are not by birth."""
+        # all chains between these two people pass an adoptive or step link
+        self.assertTrue(check_success(self, self.url + "?max=10"))
+        self.assertEqual(
+            check_success(self, self.url + "?blood_only=true&max=10&depth=15"), []
+        )
 
     def test_get_relation_paths_parameter_locale(self):
         """Test labels are translated."""
