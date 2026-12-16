@@ -143,6 +143,36 @@ class TestObjectUpdate(unittest.TestCase):
         )
         self.assertEqual(rv.status_code, 412)
 
+    def test_put_with_compressed_etag(self):
+        """Accept the ETag from a compressed GET until the object changes."""
+        handle = make_handle()
+        url = f"/api/notes/{handle}"
+        obj = {
+            "handle": handle,
+            "_class": "Note",
+            "text": {
+                "_class": "StyledText",
+                "string": "A note long enough to compress. " * 32,
+            },
+        }
+        headers = get_headers(self.client, "admin", "123")
+        rv = self.client.post("/api/notes/", json=obj, headers=headers)
+        self.assertEqual(rv.status_code, 201)
+        rv = self.client.get(url, headers={**headers, "Accept-Encoding": "gzip"})
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(rv.headers["Content-Encoding"], "gzip")
+        conditional_headers = {**headers, "If-Match": rv.headers["ETag"]}
+
+        obj["text"]["string"] = "Updated note."
+        rv = self.client.put(url, json=obj, headers=conditional_headers)
+        self.assertEqual(rv.status_code, 200)
+
+        obj["text"]["string"] = "Stale edit."
+        rv = self.client.put(url, json=obj, headers=conditional_headers)
+        self.assertEqual(rv.status_code, 412)
+        rv = self.client.get(url, headers=headers)
+        self.assertEqual(rv.json["text"]["string"], "Updated note.")
+
     def test_update_permission_editor(self):
         """Test update permissions for an editor."""
         handle = make_handle()
