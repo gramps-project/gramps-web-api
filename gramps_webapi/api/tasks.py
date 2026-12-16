@@ -248,9 +248,9 @@ def send_email_reset_password(
     """Send an email for password reset."""
     _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
-    body, body_html = email_reset_pw(
-        base_url=base_url, user_name=user_name, token=token, locale=locale
-    )
+    # Keep accepting the username in queued jobs from older API workers.
+    del user_name
+    body, body_html = email_reset_pw(base_url=base_url, token=token, locale=locale)
     subject = _("Reset your Gramps password")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
 

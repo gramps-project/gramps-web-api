@@ -65,14 +65,12 @@ body {
 """
 
 
-def email_reset_pw(
-    base_url: str, user_name: str, token: str, locale: str | None = None
-):
+def email_reset_pw(base_url: str, token: str, locale: str | None = None):
     """Reset password e-mail text."""
     url = f"""{base_url}/api/users/-/password/reset/?jwt={token}"""
 
-    body = email_body_reset_pw(user_name=user_name, url=url, locale=locale)
-    body_html = email_htmlbody_reset_pw(user_name=user_name, url=url, locale=locale)
+    body = email_body_reset_pw(url=url, locale=locale)
+    body_html = email_htmlbody_reset_pw(url=url, locale=locale)
     return (body, body_html)
 
 
@@ -162,10 +160,9 @@ def email_htmltemplate(header: str, containerContent: str) -> str:
     }
 
 
-def email_body_reset_pw(user_name: str, url: str, locale: str | None = None) -> str:
+def email_body_reset_pw(url: str, locale: str | None = None) -> str:
     _ = get_translation(locale).gettext
     header = _("Reset Your Password")
-    greeting = _("Hi %s,") % user_name
     descMail = _(
         "You are receiving this e-mail because you (or someone else) have requested the reset of the password for your account."
     )
@@ -177,7 +174,6 @@ def email_body_reset_pw(user_name: str, url: str, locale: str | None = None) -> 
     )
     return f"""{header}
 
-{greeting}
 {descMail}
 {descLink}
 
@@ -187,10 +183,9 @@ def email_body_reset_pw(user_name: str, url: str, locale: str | None = None) -> 
     """
 
 
-def email_htmlbody_reset_pw(user_name: str, url: str, locale: str | None = None) -> str:
+def email_htmlbody_reset_pw(url: str, locale: str | None = None) -> str:
     _ = get_translation(locale).gettext
     header = _("Reset Your Password")
-    greeting = _("Hi %s,") % user_name
     descMail = _(
         "You are receiving this e-mail because you (or someone else) have requested the reset of the password for your account."
     )
@@ -203,14 +198,12 @@ def email_htmlbody_reset_pw(user_name: str, url: str, locale: str | None = None)
     containerContent = """
         <div class="header">%(header)s</div>
         <div class="content">
-            <p class="greeting">%(greeting)s</p>
             <p>%(descMail)s</p>
             <p>%(descAction)s</p>
             <a href="%(url)s" class="button">%(buttonLabel)s</a>
             <p>%(descIgnore)s</p>
         </div>
     """ % {
-        "greeting": greeting,
         "url": url,
         "header": header,
         "descMail": descMail,
