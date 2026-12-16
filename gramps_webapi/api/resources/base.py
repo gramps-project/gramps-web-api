@@ -381,6 +381,10 @@ class GrampsObjectResource(GrampsObjectResourceHelper, Resource):
             abort(404)
         get_etag = hash_object(obj_old)
         for etag in request.if_match:
+            # Flask-Compress appends the content encoding to strong GET ETags.
+            object_etag, _, encoding = etag.partition(":")
+            if encoding in {"br", "deflate", "gzip", "zstd"}:
+                etag = object_etag
             if etag != get_etag:
                 abort_with_message(412, "Resource does not match provided ETag")
         obj = self._parse_object()
