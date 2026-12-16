@@ -17,8 +17,9 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
-"""Tests for the GOQL functions `ancestors(...)`/`descendants(...)`
-(`api/resources/query_functions.py`), on a small purpose-built tree:
+"""Tests for the GOQL functions `ancestors(...)`/`descendants(...)` and
+`spouses_of(...)`/`siblings_of(...)` (`api/resources/query_functions.py`), on a
+small purpose-built tree:
 
     great_grandpa (G0)
           |
@@ -30,6 +31,8 @@
 
 `grandpa` is reached through both parents (pedigree collapse), and
 `great_grandpa` only through the private `grandma`.
+`dad` and `mom` are half-brother and sister (grandpa's), `kid` and
+`adoptee` brother and sister.
 
 `enclosed_by(...)`/`encloses(...)` get their own tree of places, `places`
 below.
@@ -416,6 +419,125 @@ def test_without_a_database_calls_are_only_checked(tree):
     with pytest.raises(QueryLangError, match="did you mean generations"):
         compile_expr_for_spec(
             PERSON, "handle in ancestors(gramps_id='K1', gens=2)", functions=functions
+        )
+
+
+# --- min_generations, with_spouses, spouses and siblings --------------------
+
+
+@pytest.mark.parametrize(
+    "name, arguments, expected",
+    [
+        # grandpa is two generations up whichever parent it's through
+        (
+            "ancestors",
+            {"gramps_id": "K1", "min_generations": 2},
+            {"grandpa", "grandma", "step_grandma", "great_grandpa"},
+        ),
+        ("ancestors", {"gramps_id": "K1", "min_generations": 3}, {"great_grandpa"}),
+        (
+            "ancestors",
+            {"gramps_id": "K1", "min_generations": 2, "generations": 2},
+            {"grandpa", "grandma", "step_grandma"},
+        ),
+        ("descendants", {"gramps_id": "G1", "min_generations": 2}, {"kid", "adoptee"}),
+        # counted from the nearest starting person: grandpa and grandma are
+        # dad's parents, and dad is one generation from kid
+        (
+            "ancestors",
+            {"gramps_id": ("K1", "D1"), "min_generations": 2},
+            {"step_grandma", "great_grandpa"},
+        ),
+        # spouses of everyone found: grandma's (grandpa) and dad's (mom)
+        (
+            "descendants",
+            {"gramps_id": "G0", "with_spouses": True},
+            {"grandma", "grandpa", "dad", "mom", "kid", "adoptee"},
+        ),
+        (
+            "descendants",
+            {"gramps_id": "G0", "generations": 1, "with_spouses": True},
+            {"grandma", "grandpa"},
+        ),
+        # not the starting person's own spouse
+        (
+            "descendants",
+            {"gramps_id": "G3", "with_spouses": True},
+            {"mom", "dad", "kid", "adoptee"},
+        ),
+        ("spouses_of", {"gramps_id": "G1"}, {"grandma", "step_grandma"}),
+        ("spouses_of", {"gramps_id": "D1"}, {"mom"}),
+        ("spouses_of", {"gramps_id": "K1"}, set()),
+        # a couple chosen together: each is the other's spouse
+        ("spouses_of", {"gramps_id": ("D1", "M1")}, {"dad", "mom"}),
+        ("spouses_of", {"gramps_id": ("D1", "G3")}, {"mom", "grandpa"}),
+        ("siblings_of", {"gramps_id": "K1"}, {"adoptee"}),
+        ("siblings_of", {"gramps_id": "D1"}, set()),
+        ("siblings_of", {"gramps_id": "D1", "half": True}, {"mom"}),
+        ("siblings_of", {"gramps_id": "K1", "half": True}, {"adoptee"}),
+        ("siblings_of", {"gramps_id": ("K1", "K2")}, {"kid", "adoptee"}),
+        ("siblings_of", {"gramps_id": ("D1", "M1"), "half": True}, {"dad", "mom"}),
+        ("siblings_of", {"gramps_id": ("D1", "NOPE")}, set()),
+    ],
+)
+def test_relatives(tree, name, arguments, expected):
+    db, handles = tree
+    found = _call(db, name, **arguments)
+    assert _keys(handles, found) == expected
+    assert found == sorted(set(found))
+
+
+def test_relatives_through_a_proxy(tree, guest_db):
+    """Private `grandma` is nobody's spouse or sister, and great_grandpa,
+    reached only through her, isn't anyone's spouse's relative either."""
+    _, handles = tree
+    assert _keys(handles, _call(guest_db, "spouses_of", gramps_id="G1")) == {
+        "step_grandma"
+    }
+    assert _keys(
+        handles, _call(guest_db, "siblings_of", gramps_id="D1", half=True)
+    ) == {"mom"}
+    assert _keys(
+        handles, _call(guest_db, "descendants", gramps_id="G1", with_spouses=True)
+    ) == {"dad", "mom", "kid", "adoptee"}
+    assert _call(guest_db, "spouses_of", gramps_id="G2") == []
+
+
+def test_min_generations_past_generations_is_an_error(tree):
+    for db in (tree[0], None):
+        [ancestors] = [f for f in query_functions(db) if f.name == "ancestors"]
+        with pytest.raises(QueryFunctionError, match="min_generations=3 is more"):
+            ancestors.call(gramps_id="K1", generations=2, min_generations=3)
+
+
+def test_too_many_spouses_is_an_error_the_writer_sees(tree, monkeypatch):
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_HANDLES", 1)
+    with pytest.raises(QueryFunctionError, match="start from fewer people"):
+        _call(db, "spouses_of", gramps_id="G1")
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "handle in spouses_of(gramps_id=['D1', 'M1'])",
+        "handle in siblings_of(gramps_id='D1', half=True)",
+        "handle in descendants(gramps_id='G0', with_spouses=True, min_generations=2)",
+        "handle in ancestors(gramps_id='K1', min_generations=2, generations=3)",
+    ],
+)
+def test_the_new_options_compile(tree, expr):
+    db, _ = tree
+    where = compile_expr_for_spec(PERSON, expr, functions=query_functions(db))
+    assert where.values
+
+
+def test_with_spouses_is_for_descendants_only(tree):
+    with pytest.raises(QueryLangError, match="with_spouses"):
+        compile_expr_for_spec(
+            PERSON,
+            "handle in ancestors(gramps_id='K1', with_spouses=True)",
+            functions=query_functions(None),
         )
 
 

@@ -17,8 +17,8 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
-"""`ancestors(...)`/`descendants(...)` and `enclosed_by(...)`/`encloses(...)`
-in GOQL expressions, through the query endpoints and the `MatchesQuery`
+"""`ancestors(...)`/`descendants(...)`, `spouses_of(...)`/`siblings_of(...)`
+and `enclosed_by(...)`/`encloses(...)` in GOQL expressions, through the query endpoints and the `MatchesQuery`
 filter rule, on the example tree.
 
 The owner's requests take the SQL path and a guest's the proxied one; the
@@ -119,6 +119,83 @@ class TestQueryFunctions(unittest.TestCase):
                 ),
             )
 
+    def test_min_generations_leaves_out_the_nearer_ones(self):
+        within = self._same_for_every_role(
+            "/people/query/", "handle in ancestors(gramps_id='I0044', generations=3)"
+        )
+        nearer = self._same_for_every_role(
+            "/people/query/", "handle in ancestors(gramps_id='I0044', generations=1)"
+        )
+        self.assertEqual(
+            self._same_for_every_role(
+                "/people/query/",
+                "handle in ancestors(gramps_id='I0044', generations=3, min_generations=2)",
+            ),
+            within - nearer,
+        )
+
+    def test_with_spouses_adds_the_spouses_of_everyone_found(self):
+        expr = "descendants(gramps_id='I0106', generations=2)"
+        self.assertEqual(
+            self._same_for_every_role(
+                "/people/query/",
+                "handle in descendants(gramps_id='I0106', generations=2, with_spouses=True)",
+            ),
+            self._same_for_every_role(
+                "/people/query/",
+                f"handle in {expr} or "
+                f"any(f.father in {expr} or f.mother in {expr} for f in families)",
+            ),
+        )
+
+    def test_spouses_of_and_siblings_of_match_the_long_forms(self):
+        for gramps_id in ("I0044", "I0045", "I0106", "I0624"):
+            self.assertEqual(
+                self._same_for_every_role(
+                    "/people/query/", f"handle in spouses_of(gramps_id='{gramps_id}')"
+                ),
+                self._same_for_every_role(
+                    "/people/query/",
+                    f"gramps_id != '{gramps_id}' and any(f.father.gramps_id == "
+                    f"'{gramps_id}' or f.mother.gramps_id == '{gramps_id}' "
+                    "for f in families)",
+                ),
+                gramps_id,
+            )
+            self.assertEqual(
+                self._same_for_every_role(
+                    "/people/query/", f"handle in siblings_of(gramps_id='{gramps_id}')"
+                ),
+                self._same_for_every_role(
+                    "/people/query/",
+                    f"any(s.gramps_id == '{gramps_id}' for s in siblings)",
+                ),
+                gramps_id,
+            )
+            parents = f"ancestors(gramps_id='{gramps_id}', generations=1)"
+            self.assertEqual(
+                self._same_for_every_role(
+                    "/people/query/",
+                    f"handle in siblings_of(gramps_id='{gramps_id}', half=True)",
+                ),
+                self._same_for_every_role(
+                    "/people/query/",
+                    f"gramps_id != '{gramps_id}' and any(f.father in {parents} "
+                    f"or f.mother in {parents} for f in parent_families)",
+                )
+                | self._same_for_every_role(
+                    "/people/query/",
+                    f"any(s.gramps_id == '{gramps_id}' for s in siblings)",
+                ),
+                gramps_id,
+            )
+        self.assertEqual(
+            self._same_for_every_role(
+                "/people/query/", "handle in spouses_of(gramps_id=['I0044', 'I0045'])"
+            ),
+            {"I0044", "I0045"},
+        )
+
     def test_on_links_and_in_loops(self):
         self.assertEqual(
             self._same_for_every_role(
@@ -172,7 +249,7 @@ class TestQueryFunctions(unittest.TestCase):
                 rv.json["error"]["messages"]["json"]["where_expr"],
                 [
                     "ancestors() has no argument gens; did you mean generations? "
-                    "(takes: gramps_id or handle, generations, blood_only)"
+                    "(takes: gramps_id or handle, generations, min_generations, blood_only)"
                 ],
             )
 

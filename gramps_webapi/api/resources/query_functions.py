@@ -17,14 +17,18 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
-"""The functions GOQL expressions can call here: `ancestors(...)` and
-`descendants(...)` through families, `enclosed_by(...)` and `encloses(...)`
-through places.
+"""The functions GOQL expressions can call here: `ancestors(...)`,
+`descendants(...)`, `spouses_of(...)` and `siblings_of(...)` through families,
+`enclosed_by(...)` and `encloses(...)` through places.
 
     handle in ancestors(gramps_id='I0044')
     father in descendants(handle=Env.HOME_PERSON, generations=3)
     handle in ancestors(gramps_id='I0044', blood_only=True)
     handle in descendants(gramps_id=['I0044', 'I0051'])
+    handle in ancestors(gramps_id='I0044', min_generations=3)
+    handle in descendants(gramps_id='I0044', with_spouses=True)
+    handle in spouses_of(gramps_id='I0044')
+    handle in siblings_of(gramps_id='I0044', half=True)
     place in enclosed_by(gramps_id='P0042')
     handle in encloses(gramps_id='P0101')
 
@@ -39,11 +43,28 @@ reached only through them: the walk stops there. A starting person who is
 hidden gets the same empty answer as one who doesn't exist. Only handles
 are returned.
 
-`ancestors` and `descendants` can start from several people at once, up to
+The four person functions can start from several people at once, up to
 MAX_START: the walk then starts from all of them together, so ancestry
 they share is read once, and each person found is returned once. A
 starting person is in the answer when another one reaches them (in
-`ancestors(gramps_id=['kid', 'dad'])`, dad is kid's ancestor).
+`ancestors(gramps_id=['kid', 'dad'])`, dad is kid's ancestor; in
+`spouses_of(gramps_id=['dad', 'mom'])`, both are).
+
+`min_generations=N` leaves out the people nearer than N generations (so
+`min_generations=2` starts at the grandparents or grandchildren), like
+Gramps' "at least <N> generations away" rules. A person is counted by
+their nearest link to the nearest starting person: one who is both a
+grandparent and a great-grandparent (pedigree collapse) is two
+generations away. Gramps' own rules count every way, so there they would
+match `min_generations=3` too.
+
+`with_spouses=True` (descendants only) adds the spouses and partners of
+everyone found, like Gramps' "Descendant family members of <person>".
+
+`spouses_of(...)` is everyone in a family with a starting person.
+`siblings_of(...)` is the other children of a starting person's families
+(the same parents, as in Gramps); `half=True` adds the other children of
+each parent, from their other families.
 
 `blood_only=True` follows only birth links -- a child's `frel`/`mrel` of
 Birth -- leaving out adoptive, step and foster parents and children. It is
@@ -96,7 +117,10 @@ MAX_START = 1_000
 #: No `generations=` means every generation; MAX_HANDLES still ends a walk
 #: that reaches too many people.
 _GENERATIONS = Param("generations", int, None, min=1)
+_MIN_GENERATIONS = Param("min_generations", int, None, min=1)
 _BLOOD_ONLY = Param("blood_only", bool, False)
+_WITH_SPOUSES = Param("with_spouses", bool, False)
+_HALF = Param("half", bool, False)
 
 # only used for the codes parent_code returns
 _CALC = RelationshipCalculator()
@@ -121,6 +145,26 @@ def _children(graph: FamilyLinkGraph, handle: Handle, blood_only: bool) -> List[
         for child in graph.children(handle)
         if not blood_only or _is_birth_link(graph, child, handle)
     ]
+
+
+def _spouses(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
+    return graph.spouses(handle)
+
+
+def _siblings(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
+    return graph.siblings(handle)
+
+
+def _half_siblings(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
+    """The children of the same families, and of each parent's other
+    families."""
+    parents = graph.parents(handle)
+    graph.read(parents)
+    found = dict.fromkeys(graph.siblings(handle))
+    for parent in parents:
+        found.update(dict.fromkeys(graph.children(parent)))
+    found.pop(handle, None)
+    return list(found)
 
 
 def _start_record(
@@ -177,44 +221,94 @@ def _walk(
     generations: Optional[int],
     blood_only: bool,
     limit: int,
+    min_generations: Optional[int] = None,
+    with_spouses: bool = False,
 ) -> List[Handle]:
     """Everyone `generations` steps or fewer from any of the starting
-    people (all generations if `None`), each once however many ways they
-    are reached. A starting person is left out unless another one reaches
-    them; one starting person alone is always left out. Raises
-    QueryFunctionError past `limit` people."""
+    people (all generations if `None`), and at least `min_generations`
+    steps away by their nearest link, each once however many ways they
+    are reached; with `with_spouses`, their spouses and partners too. A
+    starting person is left out unless another one reaches them; one
+    starting person alone is always left out. Raises QueryFunctionError
+    past `limit` people."""
     starts = _starts(db, gramps_id, handle)
     if not starts:
         return []
     graph = FamilyLinkGraph.from_db(db)
-    # `seen`: walked already, or about to be; `found`: the answer
+    # `seen`: walked already, or about to be; `found`: the answer;
+    # `reached`: the starting people another one has reached
     seen = set(starts)
+    seen_starts = frozenset(starts)
     found: set = set()
+    reached: set = set()
+
+    def add(other: Handle) -> None:
+        if other not in found:
+            found.add(other)
+            if len(found) > limit:
+                raise _too_many(
+                    name,
+                    "people",
+                    limit,
+                    "give fewer generations, e.g. generations=5",
+                )
+
     layer = starts
     climbed = 0
     while layer and (generations is None or climbed < generations):
         # a whole generation is read at once
         graph.read(layer)
+        far_enough = min_generations is None or climbed + 1 >= min_generations
         next_layer = []
         for person in layer:
             for other in step(graph, person, blood_only):
-                if other not in found:
-                    found.add(other)
-                    if len(found) > limit:
-                        raise _too_many(
-                            name,
-                            "people",
-                            limit,
-                            "give fewer generations, e.g. generations=5",
-                        )
+                # counted where first reached, its nearest link
                 if other not in seen:
                     seen.add(other)
                     next_layer.append(other)
+                    if far_enough:
+                        add(other)
+                elif other in seen_starts and other not in reached:
+                    reached.add(other)
+                    if far_enough:
+                        add(other)
         layer = next_layer
         climbed += 1
+    if with_spouses:
+        people = sorted(found)
+        graph.read(people)
+        for person in people:
+            for partner in graph.spouses(person):
+                add(partner)
     if len(starts) == 1:
         # as before lists: not even if a loop in the tree leads back to them
         found.discard(starts[0])
+    return sorted(found)
+
+
+def _relatives(
+    name: str,
+    db: Any,
+    step: Callable[[FamilyLinkGraph, Handle], List[Handle]],
+    gramps_id: Starts,
+    handle: Starts,
+    limit: int,
+) -> List[Handle]:
+    """The people one `step` from any of the starting people, each once.
+    A starting person is left out unless another one reaches them. Raises
+    QueryFunctionError past `limit` people."""
+    starts = _starts(db, gramps_id, handle)
+    if not starts:
+        return []
+    graph = FamilyLinkGraph.from_db(db)
+    graph.read(starts)
+    found: Dict[Handle, None] = {}
+    for person in starts:
+        for other in step(graph, person):
+            if other != person and other not in found:
+                found[other] = None
+                if len(found) > limit:
+                    raise _too_many(name, "people", limit, "start from fewer people")
     return sorted(found)
 
 
@@ -279,7 +373,8 @@ def _walk_places(
 
 
 def query_functions(db: Any) -> List[QueryFunction]:
-    """`ancestors`, `descendants`, `enclosed_by` and `encloses`, reading
+    """`ancestors`, `descendants`, `spouses_of`, `siblings_of`, `enclosed_by` and
+    `encloses`, reading
     through `db`, for GOQL's
     `functions=`. Make one list per request: it remembers each call's
     answer, so a call written in both `where_expr` and `select` walks the
@@ -294,11 +389,35 @@ def query_functions(db: Any) -> List[QueryFunction]:
         """What is left of MAX_HANDLES after the answers so far."""
         return MAX_HANDLES - sum(len(answer) for answer in answers.values())
 
-    def function(name, step, help_text):
-        def call(gramps_id=None, handle=None, generations=None, blood_only=False):
+    def function(name, step, params, help_text):
+        def call(
+            gramps_id=None,
+            handle=None,
+            generations=None,
+            min_generations=None,
+            blood_only=False,
+            with_spouses=False,
+        ):
+            if (
+                generations is not None
+                and min_generations is not None
+                and min_generations > generations
+            ):
+                raise QueryFunctionError(
+                    f"{name}()'s min_generations={min_generations} is more "
+                    f"than its generations={generations}"
+                )
             if db is None:
                 return []
-            key = (name, gramps_id, handle, generations, blood_only)
+            key = (
+                name,
+                gramps_id,
+                handle,
+                generations,
+                min_generations,
+                blood_only,
+                with_spouses,
+            )
             if key not in answers:
                 answers[key] = _walk(
                     name,
@@ -309,17 +428,28 @@ def query_functions(db: Any) -> List[QueryFunction]:
                     generations,
                     blood_only,
                     left(),
+                    min_generations,
+                    with_spouses,
                 )
             return answers[key]
 
         return QueryFunction(
-            name,
-            "Person",
-            (_GENERATIONS, _BLOOD_ONLY),
-            "Person",
-            call,
-            help_text,
-            max_start=MAX_START,
+            name, "Person", params, "Person", call, help_text, max_start=MAX_START
+        )
+
+    def relatives_function(name, step, params, help_text):
+        def call(gramps_id=None, handle=None, half=False):
+            if db is None:
+                return []
+            key = (name, gramps_id, handle, half)
+            if key not in answers:
+                answers[key] = _relatives(
+                    name, db, step(half), gramps_id, handle, left()
+                )
+            return answers[key]
+
+        return QueryFunction(
+            name, "Person", params, "Person", call, help_text, max_start=MAX_START
         )
 
     def place_function(name, step, help_text):
@@ -334,8 +464,30 @@ def query_functions(db: Any) -> List[QueryFunction]:
         return QueryFunction(name, "Place", (), "Place", call, help_text)
 
     return [
-        function("ancestors", _parents, "Parents, grandparents and so on"),
-        function("descendants", _children, "Children, grandchildren and so on"),
+        function(
+            "ancestors",
+            _parents,
+            (_GENERATIONS, _MIN_GENERATIONS, _BLOOD_ONLY),
+            "Parents, grandparents and so on",
+        ),
+        function(
+            "descendants",
+            _children,
+            (_GENERATIONS, _MIN_GENERATIONS, _BLOOD_ONLY, _WITH_SPOUSES),
+            "Children, grandchildren and so on",
+        ),
+        relatives_function(
+            "spouses_of",
+            lambda half: _spouses,
+            (),
+            "Spouses and partners",
+        ),
+        relatives_function(
+            "siblings_of",
+            lambda half: _half_siblings if half else _siblings,
+            (_HALF,),
+            "Brothers and sisters",
+        ),
         place_function(
             "enclosed_by", _places_inside, "Places inside it: towns, villages and so on"
         ),
