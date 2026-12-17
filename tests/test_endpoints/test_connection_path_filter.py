@@ -76,11 +76,16 @@ class TestConnectionPathBetween(unittest.TestCase):
             )
         return result
 
-    def _shortest_paths(self, blood_only: bool = False) -> set[str]:
+    def _shortest_paths(
+        self,
+        blood_only: bool = False,
+        handle1: str = HANDLE1,
+        handle2: str = HANDLE2,
+    ) -> set[str]:
         """Return the people on the shortest paths of the paths endpoint,
         and the parents shared by siblings on them."""
         query = "?blood_only=true" if blood_only else ""
-        paths = self._get(f"/relations/{HANDLE1}/{HANDLE2}/paths{query}")
+        paths = self._get(f"/relations/{handle1}/{handle2}/paths{query}")
         shortest = min(len(path["steps"]) for path in paths)
         result = set()
         for path in paths:
@@ -106,10 +111,19 @@ class TestConnectionPathBetween(unittest.TestCase):
 
     def test_blood_only(self):
         """With the third value, only blood chains match."""
-        matches = self._matches([self.id1, self.id2, True])
-        self.assertIn(HANDLE1, matches)
-        self.assertIn(HANDLE2, matches)
-        self.assertEqual(matches, self._shortest_paths(blood_only=True))
+        ids = [self._get(f"/people/{h}")["gramps_id"] for h in (COUSIN1, COUSIN2)]
+        matches = self._matches(ids + [True])
+        self.assertIn(COUSIN1, matches)
+        self.assertIn(COUSIN2, matches)
+        self.assertEqual(
+            matches, self._shortest_paths(True, handle1=COUSIN1, handle2=COUSIN2)
+        )
+
+    def test_blood_only_by_birth(self):
+        """Chains through adoptive or step links are no blood chains."""
+        # all chains between these two people pass an adoptive or step link
+        self.assertTrue(self._matches([self.id1, self.id2]))
+        self.assertEqual(self._matches([self.id1, self.id2, True]), set())
 
     def test_cousins(self):
         """The grandparents two cousins share are matched."""

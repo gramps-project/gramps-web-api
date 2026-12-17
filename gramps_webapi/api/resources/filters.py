@@ -38,7 +38,6 @@ from gramps.gen.errors import FilterError
 from gramps.gen.filters import GenericFilter
 from gramps.gen.filters.rules import Rule
 from gramps.gen.lib.primaryobj import PrimaryObject
-from gramps.gen.relationship import RelationshipCalculator
 from gramps.gen.proxy.proxybase import ProxyDbBase
 from gramps_object_query_language.evaluator import evaluate_where
 from gramps_object_query_language.query import (
@@ -251,19 +250,10 @@ class ConnectionPathBetween(Rule):
             max_results=DEFAULT_MAX_RESULTS,
             blood_only=blood_only,
         )
-        # only used for the codes parent_code returns
-        calc = RelationshipCalculator()
 
         def parents(child: Handle) -> set[Handle]:
-            # graph.parents also has adoptive and step parents, which are no
-            # blood relatives
-            return {
-                parent
-                for parent in graph.parents(child)
-                if not blood_only
-                or graph.parent_code(calc, child, parent)
-                in (calc.REL_FATHER, calc.REL_MOTHER)
-            }
+            # adoptive and step parents are no blood relatives
+            return set(graph.parents(child, birth_only=blood_only))
 
         for path in paths:
             self.selected_handles.update(handle for handle, _ in path)
