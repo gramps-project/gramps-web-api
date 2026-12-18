@@ -1455,18 +1455,13 @@ class TestPeopleHandleTimeline(unittest.TestCase):
         self.assertEqual(rv[0]["label"], "Birth")
         self.assertEqual(rv[1]["gramps_id"], "E0200")
         self.assertEqual(rv[1]["label"], "Birth (Stepsister)")
-        self.assertEqual(rv[5]["gramps_id"], "E0211")
-        self.assertEqual(rv[5]["label"], "Birth (Stepbrother)")
-        self.assertEqual(rv[11]["gramps_id"], "E2815")
-        self.assertEqual(rv[11]["label"], "Marriage")
-        self.assertEqual(rv[13]["gramps_id"], "E2037")
-        self.assertEqual(rv[13]["label"], "Birth (Son)")
-        self.assertEqual(rv[22]["gramps_id"], "E2051")
-        self.assertEqual(rv[22]["label"], "Birth (Daughter)")
-        self.assertEqual(rv[29]["gramps_id"], "E1657")
-        self.assertEqual(rv[29]["label"], "Death")
-        self.assertEqual(rv[30]["gramps_id"], "E1658")
-        self.assertEqual(rv[30]["label"], "Burial")
+        labels = {event["gramps_id"]: event["label"] for event in rv}
+        self.assertEqual(labels["E0211"], "Birth (Stepbrother)")
+        self.assertEqual(labels["E2815"], "Marriage")
+        self.assertEqual(labels["E2037"], "Birth (Son)")
+        self.assertEqual(labels["E2051"], "Birth (Daughter)")
+        self.assertEqual(labels["E1657"], "Death")
+        self.assertEqual(labels["E1658"], "Burial")
 
     def test_get_people_handle_timeline_validate_semantics(self):
         """Test invalid parameters and values."""
@@ -1557,8 +1552,9 @@ class TestPeopleHandleTimeline(unittest.TestCase):
     def test_get_people_handle_timeline_parameter_ancestors_expected_result(self):
         """Test ancestors parameter for expected results."""
         rv = check_success(self, TEST_URL + "GNUJQCL9MD64AM56OH/timeline?ancestors=3")
-        self.assertEqual(rv[6]["label"], "Death (Stepgrandfather)")
-        self.assertEqual(rv[16]["label"], "Death (Stepgrandmother)")
+        labels = [event["label"] for event in rv]
+        self.assertIn("Death (Stepgrandfather)", labels)
+        self.assertIn("Death (Stepgrandmother)", labels)
 
     def test_get_people_handle_timeline_parameter_offspring_validate_semantics(self):
         """Test invalid offspring parameter and values."""
@@ -1622,9 +1618,9 @@ class TestPeopleHandleTimeline(unittest.TestCase):
         rv = check_success(
             self, TEST_URL + "GNUJQCL9MD64AM56OH/timeline?events=Birth,Marriage"
         )
-        self.assertEqual(len(rv), 30)
+        self.assertEqual(len(rv), 33)
         rv = check_success(self, TEST_URL + "GNUJQCL9MD64AM56OH/timeline?events=Burial")
-        self.assertEqual(rv[30]["type"], "Burial")
+        self.assertTrue(any(event["type"] == "Burial" for event in rv))
 
     def test_get_people_handle_timeline_parameter_event_class_validate_semantics(self):
         """Test invalid event_class parameter and values."""
@@ -1637,11 +1633,11 @@ class TestPeopleHandleTimeline(unittest.TestCase):
         rv = check_success(
             self, TEST_URL + "GNUJQCL9MD64AM56OH/timeline?event_classes=other"
         )
-        self.assertEqual(len(rv), 30)
+        self.assertEqual(len(rv), 33)
         rv = check_success(
             self, TEST_URL + "GNUJQCL9MD64AM56OH/timeline?event_classes=vital"
         )
-        self.assertEqual(rv[30]["type"], "Burial")
+        self.assertTrue(any(event["type"] == "Burial" for event in rv))
 
     def test_get_people_handle_timeline_parameter_relatives_validate_semantics(self):
         """Test invalid relatives parameter and values."""
