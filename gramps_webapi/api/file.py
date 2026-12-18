@@ -50,6 +50,19 @@ from .image import (
 from .util import abort_with_message
 
 
+def is_inline_safe_mime(mime: Optional[str]) -> bool:
+    """Return whether a media file of this MIME type may be shown inline.
+
+    Types a browser would render as a page (HTML, SVG, XML, ...) are not.
+    """
+    mime = (mime or "").split(";")[0].strip().lower()
+    if mime == "image/svg+xml":
+        return False
+    if mime.split("/")[0] in {"image", "audio", "video"}:
+        return True
+    return mime in {"application/pdf", "text/plain"}
+
+
 def _get_map_bounds(media) -> list | None:
     """Return [[lat_min, lon_min], [lat_max, lon_max]] from the map:bounds attribute, or None."""
     for attr in media.attribute_list:

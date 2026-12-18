@@ -110,6 +110,49 @@ class TestUpload(unittest.TestCase):
         self.assertEqual(res["mime"], "image/jpeg")
         self.assertEqual(res["checksum"], checksum)
 
+    def _upload_and_get_file(self, data: bytes, mime: str, query: str = ""):
+        """Upload a media file and fetch it back from the file endpoint."""
+        headers = get_headers(self.client, "admin", "123")
+        rv = self.client.post(
+            "/api/media/", data=data, headers=headers, content_type=mime
+        )
+        self.assertEqual(rv.status_code, 201)
+        handle = rv.json[0]["new"]["handle"]
+        rv = self.client.get(f"/api/media/{handle}/file{query}", headers=headers)
+        self.assertEqual(rv.status_code, 200)
+        return rv
+
+    def test_active_media_file_is_downloaded(self):
+        """Files a browser could run as a page are sent as attachments."""
+        for mime, data in [
+            ("text/html", b"<html><script>alert(1)</script></html>"),
+            ("application/xhtml+xml", b"<html xmlns='http://www.w3.org/1999/xhtml'/>"),
+            ("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        ]:
+            with self.subTest(mime=mime):
+                rv = self._upload_and_get_file(data, mime)
+                self.assertTrue(
+                    rv.headers["Content-Disposition"].startswith("attachment")
+                )
+                self.assertEqual(rv.headers["X-Content-Type-Options"], "nosniff")
+                self.assertEqual(rv.headers["Content-Security-Policy"], "sandbox")
+
+    def test_passive_media_file_is_inline(self):
+        """Images and PDFs are still shown inline, with nosniff."""
+        img, _, _ = get_image(3)
+        rv = self._upload_and_get_file(img.read(), "image/jpeg")
+        self.assertTrue(rv.headers["Content-Disposition"].startswith("inline"))
+        self.assertEqual(rv.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(rv.headers["Content-Security-Policy"], "sandbox")
+        rv = self._upload_and_get_file(b"%PDF-1.4\n", "application/pdf")
+        self.assertTrue(rv.headers["Content-Disposition"].startswith("inline"))
+        self.assertEqual(rv.headers["X-Content-Type-Options"], "nosniff")
+        # a sandboxed document cannot use the browser's PDF viewer
+        self.assertNotIn("Content-Security-Policy", rv.headers)
+        # an explicit download is still honoured
+        rv = self._upload_and_get_file(b"%PDF-1.5\n", "application/pdf", "?download=1")
+        self.assertTrue(rv.headers["Content-Disposition"].startswith("attachment"))
+
     def test_update_media_file(self):
         """Update a media file."""
         img, checksum, size = get_image(1)

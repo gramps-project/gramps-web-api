@@ -38,7 +38,7 @@ from ...auth.const import PERM_EDIT_OBJ
 from ...util import get_extension
 from ..auth import require_permissions
 from ..blueprint import api_blueprint
-from ..file import normalize_media_path, process_file
+from ..file import is_inline_safe_mime, normalize_media_path, process_file
 from ..media import check_quota_media, get_media_handler
 from ..tasks import run_task, update_media_usage_task
 from ..util import (
@@ -97,11 +97,17 @@ class MediaFileResource(ProtectedResource):
         handler = get_media_handler(db_handle, tree).get_file_handler(
             handle, db_handle=db_handle
         )
-        download = bool(args.get("download"))
+        # only passive types are shown in the browser; anything a browser
+        # would render as a page (HTML, SVG, ...) is sent as an attachment
+        download = bool(args.get("download")) or not is_inline_safe_mime(obj.mime)
         filename = os.path.basename(normalize_media_path(obj.path))
-        return handler.send_file(
-            etag=obj.checksum, download=download, filename=filename
-        )
+        res = handler.send_file(etag=obj.checksum, download=download, filename=filename)
+        res.headers["X-Content-Type-Options"] = "nosniff"
+        # defence in depth if a file is opened as a document anyway; not for
+        # PDFs, because Chromium's PDF viewer refuses to run in a sandbox
+        if (obj.mime or "").split(";")[0].strip().lower() != "application/pdf":
+            res.headers["Content-Security-Policy"] = "sandbox"
+        return res
 
     @api_blueprint.arguments(MediaFilePutQueryArgs, location="query")
     def put(self, args: Dict, handle: str) -> Response:
