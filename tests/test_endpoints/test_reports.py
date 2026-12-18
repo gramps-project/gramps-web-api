@@ -124,6 +124,23 @@ class TestReportsReportId(unittest.TestCase):
         """Test invalid parameters and values."""
         check_success(self, TEST_URL + "ancestor_report?include_help=0")
 
+    def test_get_report_id_option_labels(self):
+        """Test that each option has its own label next to its help text."""
+        rv = check_success(self, TEST_URL + "statistics_chart")
+        labels = rv["options_labels"]
+        assert set(labels) <= set(rv["options_dict"])
+        # all chart toggles share one help text, but each has its own label
+        chart_options = [key for key in labels if key.startswith("data_")]
+        assert len(chart_options) > 1
+        assert len({rv["options_help"][key][1] for key in chart_options}) == 1
+        assert len({labels[key] for key in chart_options}) == len(chart_options)
+        assert labels["data_gender"] == "Gender"
+
+    def test_get_report_id_without_help_has_no_labels(self):
+        """Test that the labels are left out together with the help."""
+        rv = check_success(self, TEST_URL + "statistics_chart?include_help=0")
+        assert "options_labels" not in rv
+
 
 class TestReportsReportIdFile(unittest.TestCase):
     """Test cases for the /api/reports/{report_id}/file endpoint."""
