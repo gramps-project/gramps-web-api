@@ -270,10 +270,10 @@ class Timeline:
             if event[0].date.sortval == 0:
                 return
         if self.end_date:
-            if self.end_date.match(event[0].date, comparison="<"):
+            if self.end_date.match(event[0].date, comparison="<<"):
                 return
         if self.start_date:
-            if self.start_date.match(event[0].date, comparison=">"):
+            if self.start_date.match(event[0].date, comparison=">>"):
                 return
         if event[0].handle in self.timeline_handles:
             return
