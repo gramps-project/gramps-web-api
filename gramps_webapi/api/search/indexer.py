@@ -36,6 +36,10 @@ from .text import ObjectRows, iter_object_rows, object_rows_from_handle
 
 _TABLES = ("search_doc", "search_ref", "search_obj")
 
+# the most handles deleted by one statement: below every database's limit
+# on SQL variables
+_DELETE_BATCH_SIZE = 900
+
 
 class SearchIndexer:
     """Full-text search index of one tree.
@@ -76,19 +80,22 @@ class SearchIndexer:
             return conn.execute(statement, params).scalar() or 0
 
     def _delete(self, conn: sa.Connection, handles: List[str]) -> None:
-        if not handles:
-            return
-        for table, column in (
-            ("search_doc", "handle"),
-            ("search_ref", "from_handle"),
-            ("search_obj", "handle"),
-        ):
-            conn.execute(
-                sa.text(
-                    f"DELETE FROM {table} WHERE tree = :tree AND {column} IN :handles"
-                ).bindparams(sa.bindparam("handles", expanding=True)),
-                {"tree": self.tree, "handles": handles},
-            )
+        # each handle is one SQL variable, and databases limit how many one
+        # statement may have (SQLite: 32766, or 999 before 3.32; PostgreSQL:
+        # 65535), so a long list is deleted in parts
+        for start in range(0, len(handles), _DELETE_BATCH_SIZE):
+            part = handles[start : start + _DELETE_BATCH_SIZE]
+            for table, column in (
+                ("search_doc", "handle"),
+                ("search_ref", "from_handle"),
+                ("search_obj", "handle"),
+            ):
+                conn.execute(
+                    sa.text(
+                        f"DELETE FROM {table} WHERE tree = :tree AND {column} IN :handles"
+                    ).bindparams(sa.bindparam("handles", expanding=True)),
+                    {"tree": self.tree, "handles": part},
+                )
 
     def _add_objects(self, rows: List[ObjectRows]) -> None:
         """Add objects to the index, replacing their previous rows."""
