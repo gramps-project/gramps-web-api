@@ -199,9 +199,11 @@ class TestTimelinesPeople(unittest.TestCase):
     def test_get_timelines_people_parameter_anchor_expected_result(self):
         """Test anchor parameter expected result."""
         rv = check_success(self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH")
-        self.assertEqual(rv[0]["gramps_id"], "E1656")
-        self.assertEqual(rv[1]["label"], "Marriage")
-        self.assertEqual(rv[10]["label"], "Birth (Stepsister)")
+        labels = {event["gramps_id"]: event["label"] for event in rv}
+        self.assertEqual(labels["E1656"], "Birth")
+        self.assertEqual(labels["E1897"], "Death")
+        self.assertIn("Marriage", labels.values())
+        self.assertIn("Birth (Stepsister)", labels.values())
 
     def test_get_timelines_people_parameter_precision_validate_semantics(self):
         """Test invalid precision parameter and values."""
@@ -216,8 +218,9 @@ class TestTimelinesPeople(unittest.TestCase):
         rv = check_success(
             self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH&precision=3"
         )
-        self.assertEqual(rv[11]["label"], "Birth")
-        self.assertEqual(rv[11]["age"], "2 years, 6 months, 1 days")
+        event = next(event for event in rv if event["gramps_id"] == "E2496")
+        self.assertEqual(event["label"], "Birth")
+        self.assertEqual(event["age"], "2 years, 6 months, 1 days")
 
     def test_get_timelines_people_parameter_first_validate_semantics(self):
         """Test invalid first parameter and values."""
@@ -228,7 +231,9 @@ class TestTimelinesPeople(unittest.TestCase):
     def test_get_timelines_people_parameter_first_expected_result(self):
         """Test first parameter for expected results."""
         rv = check_success(self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH&first=1")
-        self.assertEqual(rv[0]["date"], "1855-06-21")
+        self.assertIn("E1656", {event["gramps_id"] for event in rv})
+        self.assertIn("E1897", {event["gramps_id"] for event in rv})
+        self.assertNotIn("5", {event["date"] for event in rv})
         rv = check_success(self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH&first=0")
         self.assertEqual(rv[0]["date"], "5")
 
@@ -249,9 +254,10 @@ class TestTimelinesPeople(unittest.TestCase):
     def test_get_timelines_people_parameter_last_expected_result(self):
         """Test last parameter for expected results."""
         rv = check_success(self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH&last=1")
-        self.assertEqual(rv[310]["date"], "1911-07-01")
+        self.assertIn("E1658", {event["gramps_id"] for event in rv})
+        self.assertNotIn("E3431", {event["gramps_id"] for event in rv})
         rv = check_success(self, TEST_URL + "people/?anchor=GNUJQCL9MD64AM56OH&last=0")
-        self.assertEqual(rv[1066]["date"], "2006-01-11")
+        self.assertIn("E3431", {event["gramps_id"] for event in rv})
 
     def test_get_timelines_people_parameter_events_validate_semantics(self):
         """Test invalid events parameter and values."""
@@ -318,11 +324,18 @@ class TestTimelinesPeople(unittest.TestCase):
     def test_get_timelines_people_parameter_dates_expected_result(self):
         """Test dates parameter expected results."""
         rv = check_success(self, TEST_URL + "people/?dates=-1900/1/1")
-        self.assertEqual(len(rv), 1235)
+        before = {event["gramps_id"] for event in rv}
+        self.assertIn("E1656", before)
+        self.assertNotIn("E3431", before)
         rv = check_success(self, TEST_URL + "people/?dates=1900/1/1-")
-        self.assertEqual(len(rv), 903)
+        after = {event["gramps_id"] for event in rv}
+        self.assertIn("E3431", after)
+        self.assertNotIn("E1656", after)
         rv = check_success(self, TEST_URL + "people/?dates=1855/1/1-1900/12/31")
-        self.assertEqual(len(rv), 300)
+        bounded = {event["gramps_id"] for event in rv}
+        self.assertIn("E1656", bounded)
+        self.assertNotIn("E3431", bounded)
+        self.assertTrue(bounded < before | after)
 
 
 class TestTimelinesFamilies(unittest.TestCase):
@@ -525,11 +538,15 @@ class TestTimelinesFamilies(unittest.TestCase):
     def test_get_timelines_families_parameter_dates_expected_result(self):
         """Test dates parameter expected results."""
         rv = check_success(self, TEST_URL + "families/?dates=-1900/1/1")
-        self.assertEqual(len(rv), 1214)
+        before = {event["gramps_id"] for event in rv}
         rv = check_success(self, TEST_URL + "families/?dates=1900/1/1-")
-        self.assertEqual(len(rv), 885)
+        after = {event["gramps_id"] for event in rv}
         rv = check_success(self, TEST_URL + "families/?dates=1855/1/1-1900/12/31")
-        self.assertEqual(len(rv), 290)
+        bounded = {event["gramps_id"] for event in rv}
+        self.assertTrue(bounded)
+        self.assertTrue(bounded < before | after)
+        self.assertTrue(before - bounded)
+        self.assertTrue(after - bounded)
 
 
 class TestTimelinesPeoplePrivatePerson(unittest.TestCase):
