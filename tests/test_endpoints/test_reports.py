@@ -19,17 +19,23 @@
 
 """Tests for the /api/reports endpoints using example_gramps."""
 
+import io
+import json
 import os
+import shutil
+import tempfile
 import unittest
+import zipfile
 from mimetypes import types_map
 from unittest.mock import patch
 
 from gramps.cli.clidbman import CLIDbManager
+from gramps.gen.db.utils import open_database
 from gramps.gen.dbstate import DbState
 
 from gramps_webapi.app import create_app
 from gramps_webapi.auth import add_user, user_db
-from gramps_webapi.auth.const import ROLE_GUEST
+from gramps_webapi.auth.const import ROLE_EDITOR, ROLE_GUEST
 from gramps_webapi.const import (
     ENV_CONFIG_FILE,
     REPORT_DEFAULTS,
@@ -404,3 +410,175 @@ class TestReportsEmptyDatabase(unittest.TestCase):
         """Test that importers are loaded also for a fresh db."""
         rv = check_success(self, TEST_URL)
         assert len(rv) > 0
+
+
+def _png_bytes(color) -> bytes:
+    """Return a small PNG image of one color."""
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class TestReportsMediaOutsideMediaDir(unittest.TestCase):
+    """Reports must not open media files outside the tree's media folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Test class setup."""
+        cls.name = "reportmedia"
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.media_dir = os.path.join(cls.tmp.name, "media")
+        outside_dir = os.path.join(cls.tmp.name, "outside")
+        os.makedirs(cls.media_dir)
+        os.makedirs(outside_dir)
+        cls.outside_png = os.path.join(outside_dir, "secret.png")
+        cls.outside_bytes = _png_bytes((200, 10, 10))
+        with open(cls.outside_png, "wb") as file_handle:
+            file_handle.write(cls.outside_bytes)
+        cls.dbman = CLIDbManager(DbState())
+        cls.dbman.create_new_db_cli(cls.name, dbid="sqlite")
+        # Gramps resolves relative media paths against the tree's media path,
+        # so `..` would reach the outside folder if not blocked
+        db = open_database(cls.name, force_unlock=True)
+        db.set_mediapath(cls.media_dir)
+        db.close()
+        with patch.dict("os.environ", {ENV_CONFIG_FILE: TEST_EMPTY_GRAMPS_AUTH_CONFIG}):
+            cls.test_app = create_app(
+                config_from_env=False,
+                config={"TREE": cls.name, "MEDIA_BASE_DIR": cls.media_dir},
+            )
+        cls.test_app.config["TESTING"] = True
+        cls.client = cls.test_app.test_client()
+        with cls.test_app.app_context():
+            user_db.create_all()
+            add_user(name="editor", password="abc", role=ROLE_EDITOR)
+        rv = cls.client.post(
+            "/api/token/", json={"username": "editor", "password": "abc"}
+        )
+        cls.headers = {"Authorization": f"Bearer {rv.json['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dbman.remove_database(cls.name)
+        cls.tmp.cleanup()
+
+    def _add_media(self, png_bytes: bytes, path: str | None = None) -> str:
+        """Upload an image and optionally change its stored path."""
+        rv = self.client.post(
+            "/api/media/", data=png_bytes, content_type="image/png", headers=self.headers
+        )
+        self.assertEqual(rv.status_code, 201)
+        handle = rv.json[0]["new"]["handle"]
+        if path is not None:
+            rv = self.client.get(f"/api/media/{handle}", headers=self.headers)
+            obj = rv.json
+            obj["path"] = path
+            headers = {**self.headers, "If-Match": rv.headers["ETag"]}
+            rv = self.client.put(f"/api/media/{handle}", json=obj, headers=headers)
+            self.assertEqual(rv.status_code, 200)
+        return handle
+
+    def _add_person(self, gramps_id: str, media_handle: str) -> None:
+        """Add a person with the media object as their only image."""
+        rv = self.client.post(
+            "/api/people/",
+            json={
+                "_class": "Person",
+                "gramps_id": gramps_id,
+                "primary_name": {"_class": "Name", "first_name": gramps_id},
+                "media_list": [{"_class": "MediaRef", "ref": media_handle}],
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(rv.status_code, 201)
+
+    def _report(self, report_id: str, options: dict) -> bytes:
+        """Return a report file, failing the test unless it was created."""
+        rv = self.client.get(
+            f"{TEST_URL}{report_id}/file",
+            query_string={"options": json.dumps(options)},
+            headers=self.headers,
+        )
+        self.assertEqual(rv.status_code, 200)
+        return rv.data
+
+    def _odt_images(self, gramps_id: str) -> list[bytes]:
+        """Return the images in the person's complete individual ODT report."""
+        options = {"pid": gramps_id, "images": "True", "off": "odt"}
+        archive = zipfile.ZipFile(io.BytesIO(self._report("indiv_complete", options)))
+        return [
+            archive.read(name)
+            for name in archive.namelist()
+            if name.startswith("Pictures/")
+        ]
+
+    def _pdf_has_image(self, report_id: str, options: dict) -> bool:
+        """Return whether a report rendered as PDF contains an image."""
+        return b"/Subtype /Image" in self._report(report_id, {**options, "off": "pdf"})
+
+    def _dot_has_image(self, report_id: str, options: dict) -> bool:
+        """Return whether a Graphviz report's source contains an image."""
+        return b"<IMG" in self._report(report_id, {**options, "off": "dot"})
+
+    def test_absolute_path_outside_media_dir(self):
+        """An absolute path outside the media folder is not opened."""
+        handle = self._add_media(_png_bytes((1, 2, 3)), path=self.outside_png)
+        self._add_person("I_ABS", handle)
+        self.assertEqual(self._odt_images("I_ABS"), [])
+        self.assertFalse(
+            self._pdf_has_image("indiv_complete", {"pid": "I_ABS", "images": "True"})
+        )
+
+    def test_parent_path_outside_media_dir(self):
+        """A relative path leaving the media folder is not opened."""
+        path = os.path.join("..", "outside", "secret.png")
+        handle = self._add_media(_png_bytes((4, 5, 6)), path=path)
+        self._add_person("I_REL", handle)
+        self.assertEqual(self._odt_images("I_REL"), [])
+
+    def test_images_off_inside_media_dir(self):
+        """Images are left out also when they are in the media folder."""
+        self._add_person("I_IN", self._add_media(_png_bytes((10, 200, 10))))
+        self.assertEqual(self._odt_images("I_IN"), [])
+
+    def test_detailed_ancestral_report_images_off(self):
+        """The detailed ancestral report's image option is ignored."""
+        handle = self._add_media(_png_bytes((7, 8, 9)), path=self.outside_png)
+        self._add_person("I_DET", handle)
+        self.assertFalse(
+            self._pdf_has_image(
+                "det_ancestor_report", {"pid": "I_DET", "incphotos": "True"}
+            )
+        )
+
+    @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
+    def test_graph_reports_images_off(self):
+        """The image options of the Graphviz reports are ignored."""
+        handle = self._add_media(_png_bytes((10, 11, 12)), path=self.outside_png)
+        self._add_person("I_GV", handle)
+        self.assertFalse(
+            self._dot_has_image("rel_graph", {"pid": "I_GV", "includeImages": "True"})
+        )
+        self.assertFalse(
+            self._dot_has_image(
+                "familylines_graph", {"gidlist": "I_GV", "incimages": "True"}
+            )
+        )
+
+    def test_image_option_advertised_off(self):
+        """The report profile shows the image option as off."""
+        rv = self.client.get(f"{TEST_URL}indiv_complete", headers=self.headers)
+        self.assertEqual(rv.status_code, 200)
+        self.assertIs(rv.json["options_dict"]["images"], False)
+
+    def test_css_option_rejected(self):
+        """A CSS file path on the server cannot be chosen."""
+        options = {"off": "html", "css": self.outside_png}
+        rv = self.client.get(
+            f"{TEST_URL}summary/file",
+            query_string={"options": json.dumps(options)},
+            headers=self.headers,
+        )
+        self.assertEqual(rv.status_code, 422)
