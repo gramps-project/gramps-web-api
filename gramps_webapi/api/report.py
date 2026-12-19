@@ -61,7 +61,7 @@ from gramps.gen.plug.report import (
     CATEGORY_TREE,
 )
 
-from ..const import MIME_TYPES, REPORT_DEFAULTS, REPORT_FILTERS
+from ..const import MIME_TYPES, REPORT_DEFAULTS, REPORT_FILTERS, REPORT_IMAGE_OPTIONS
 from .util import abort_with_message
 
 _ = glocale.translation.gettext
@@ -109,6 +109,10 @@ def get_report_profile(
         # when there is no person yet
         report = None
         options_dict = {}
+    image_option = REPORT_IMAGE_OPTIONS.get(report_data.id)
+    if image_option in options_dict:
+        # always off when running the report, so advertise that
+        options_dict[image_option] = False
     result = {
         "authors": report_data.authors,
         "authors_email": report_data.authors_email,
@@ -399,6 +403,10 @@ def run_report(
                 report_options,
                 allow_file=allow_file,
             )
+            image_option = REPORT_IMAGE_OPTIONS.get(report_id)
+            if image_option:
+                # set even if not sent, since some reports default to on
+                report_options[image_option] = "False"
             # only after validation, so an invalid output format is a 422
             file_type = "." + report_options["off"]
             file_type = _EXTENSION_MAP.get(file_type) or file_type
@@ -526,6 +534,9 @@ def _validate_menu_option(db_handle: DbReadBase, name: str, option, value: str):
         valid = all(_has_gramps_id(db_handle, "person", gid) for gid in value.split())
     elif isinstance(option, PlaceListOption):
         valid = all(_has_gramps_id(db_handle, "place", gid) for gid in value.split())
+    elif isinstance(option, DestinationOption):
+        # a path on the server, which API users must not choose
+        valid = False
     else:
         # free text
         valid = True
@@ -538,7 +549,11 @@ def _validate_standard_option(name: str, option_help: list, value: str):
 
     These have no menu option, so their help is the only spec available.
     """
-    if name in _MARGIN_OPTIONS:
+    if name == "css":
+        # a CSS file path on the server, copied next to HTML output
+        if value:
+            abort_with_message(422, "Option css is not supported")
+    elif name in _MARGIN_OPTIONS:
         try:
             float(value)
         except ValueError:

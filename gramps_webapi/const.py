@@ -155,6 +155,17 @@ MIME_TYPES = {
     ".gpx": "application/gpx+xml",
 }
 
+# Report options that make Gramps open media files at their stored path, by
+# report ID. That path can point outside the media folder, so these options
+# are always off.
+REPORT_IMAGE_OPTIONS = {
+    "indiv_complete": "images",
+    "det_ancestor_report": "incphotos",
+    "det_descendant_report": "incphotos",
+    "rel_graph": "includeImages",
+    "familylines_graph": "incimages",
+}
+
 # These determine the supported report categories and default formats
 # depending on whether needed dependencies are available.
 try:
