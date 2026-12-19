@@ -467,7 +467,10 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
     def _add_media(self, png_bytes: bytes, path: str | None = None) -> str:
         """Upload an image and optionally change its stored path."""
         rv = self.client.post(
-            "/api/media/", data=png_bytes, content_type="image/png", headers=self.headers
+            "/api/media/",
+            data=png_bytes,
+            content_type="image/png",
+            headers=self.headers,
         )
         self.assertEqual(rv.status_code, 201)
         handle = rv.json[0]["new"]["handle"]
@@ -504,15 +507,14 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         return rv.data
 
-    def _odt_images(self, gramps_id: str, images: str | None = "True") -> list[bytes]:
-        """Return the images in the person's complete individual ODT report.
+    def _odt_images(self, report_id: str, options: dict) -> list[bytes]:
+        """Return the images embedded in a report rendered as ODT.
 
-        With `images` None, the option is not sent, so the default applies.
+        Unlike PDF, which can contain glyphs of color fonts as images, ODT
+        only contains images of media files.
         """
-        options = {"pid": gramps_id, "off": "odt"}
-        if images is not None:
-            options["images"] = images
-        archive = zipfile.ZipFile(io.BytesIO(self._report("indiv_complete", options)))
+        output = self._report(report_id, {**options, "off": "odt"})
+        archive = zipfile.ZipFile(io.BytesIO(output))
         return [
             archive.read(name)
             for name in archive.namelist()
@@ -531,7 +533,9 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
         """An absolute path outside the media folder is not opened."""
         handle = self._add_media(_png_bytes((1, 2, 3)), path=self.outside_png)
         self._add_person("I_ABS", handle)
-        self.assertEqual(self._odt_images("I_ABS"), [])
+        self.assertEqual(
+            self._odt_images("indiv_complete", {"pid": "I_ABS", "images": "True"}), []
+        )
         self.assertFalse(
             self._pdf_has_image("indiv_complete", {"pid": "I_ABS", "images": "True"})
         )
@@ -541,21 +545,26 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
         path = os.path.join("..", "outside", "secret.png")
         handle = self._add_media(_png_bytes((4, 5, 6)), path=path)
         self._add_person("I_REL", handle)
-        self.assertEqual(self._odt_images("I_REL"), [])
+        self.assertEqual(
+            self._odt_images("indiv_complete", {"pid": "I_REL", "images": "True"}), []
+        )
 
     def test_images_off_inside_media_dir(self):
         """Images are left out also when they are in the media folder."""
         self._add_person("I_IN", self._add_media(_png_bytes((10, 200, 10))))
-        self.assertEqual(self._odt_images("I_IN"), [])
+        self.assertEqual(
+            self._odt_images("indiv_complete", {"pid": "I_IN", "images": "True"}), []
+        )
 
     def test_detailed_ancestral_report_images_off(self):
         """The detailed ancestral report's image option is ignored."""
         handle = self._add_media(_png_bytes((7, 8, 9)), path=self.outside_png)
         self._add_person("I_DET", handle)
-        self.assertFalse(
-            self._pdf_has_image(
+        self.assertEqual(
+            self._odt_images(
                 "det_ancestor_report", {"pid": "I_DET", "incphotos": "True"}
-            )
+            ),
+            [],
         )
 
     @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
@@ -576,14 +585,17 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
         """Images are off also if the client omits an option that defaults to on."""
         handle = self._add_media(_png_bytes((13, 14, 15)), path=self.outside_png)
         self._add_person("I_DEF", handle)
-        self.assertEqual(self._odt_images("I_DEF", images=None), [])
+        # `images` not sent, so Gramps' default (on) would apply
+        self.assertEqual(self._odt_images("indiv_complete", {"pid": "I_DEF"}), [])
 
     @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
     def test_graph_default_on_image_option_not_sent(self):
         """The family lines graph has no images also if `incimages` is omitted."""
         handle = self._add_media(_png_bytes((16, 17, 18)), path=self.outside_png)
         self._add_person("I_GVDEF", handle)
-        self.assertFalse(self._dot_has_image("familylines_graph", {"gidlist": "I_GVDEF"}))
+        self.assertFalse(
+            self._dot_has_image("familylines_graph", {"gidlist": "I_GVDEF"})
+        )
 
     def test_image_option_advertised_off(self):
         """The report profile shows the image option as off."""
