@@ -133,6 +133,7 @@ def get_report_profile(
                         del options_help["off"][2][options_help["off"][2].index(item)]
                         break
         result["options_help"] = options_help
+        result["options_labels"] = report.options_labels
     return result
 
 
@@ -180,6 +181,7 @@ class ModifiedCommandLineReport(CommandLineReport):
     def __init__(self, *args, **kwargs):
         """Initialize report."""
         self._name_dict = {}
+        self.options_labels = {}
         self.include_options_help = kwargs.pop("include_options_help", True)
         super().__init__(*args, **kwargs)
 
@@ -209,6 +211,7 @@ class ModifiedCommandLineReport(CommandLineReport):
         for name in menu.get_all_option_names():
             option = menu.get_option_by_name(name)
             self.options_help[name] = ["", option.get_help()]
+            self.options_labels[name] = option.get_label()
 
             if isinstance(option, PersonOption):
                 name_dict = self._get_name_dict()
