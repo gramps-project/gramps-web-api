@@ -504,9 +504,14 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         return rv.data
 
-    def _odt_images(self, gramps_id: str) -> list[bytes]:
-        """Return the images in the person's complete individual ODT report."""
-        options = {"pid": gramps_id, "images": "True", "off": "odt"}
+    def _odt_images(self, gramps_id: str, images: str | None = "True") -> list[bytes]:
+        """Return the images in the person's complete individual ODT report.
+
+        With `images` None, the option is not sent, so the default applies.
+        """
+        options = {"pid": gramps_id, "off": "odt"}
+        if images is not None:
+            options["images"] = images
         archive = zipfile.ZipFile(io.BytesIO(self._report("indiv_complete", options)))
         return [
             archive.read(name)
@@ -566,6 +571,19 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
                 "familylines_graph", {"gidlist": "I_GV", "incimages": "True"}
             )
         )
+
+    def test_default_on_image_option_not_sent(self):
+        """Images are off also if the client omits an option that defaults to on."""
+        handle = self._add_media(_png_bytes((13, 14, 15)), path=self.outside_png)
+        self._add_person("I_DEF", handle)
+        self.assertEqual(self._odt_images("I_DEF", images=None), [])
+
+    @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
+    def test_graph_default_on_image_option_not_sent(self):
+        """The family lines graph has no images also if `incimages` is omitted."""
+        handle = self._add_media(_png_bytes((16, 17, 18)), path=self.outside_png)
+        self._add_person("I_GVDEF", handle)
+        self.assertFalse(self._dot_has_image("familylines_graph", {"gidlist": "I_GVDEF"}))
 
     def test_image_option_advertised_off(self):
         """The report profile shows the image option as off."""
