@@ -354,6 +354,8 @@ def test_concurrent_writers(indexer):
     indexer._delete = delete_then_wait
     indexer._add_objects(events)
     thread.join()
+    # an exception in the thread doesn't reach join(), so check it finished
+    assert other_done.is_set(), "the second writer failed"
     assert indexer.count(include_private=True) == len(events)
     with indexer.engine.connect() as conn:
         docs = conn.execute(
