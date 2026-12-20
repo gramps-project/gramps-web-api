@@ -63,14 +63,13 @@ everyone found, like Gramps' "Descendant family members of <person>".
 
 `spouses_of(...)` is everyone in a family with a starting person.
 `siblings_of(...)` is the other children of a starting person's families
-(the same parents, as in Gramps); `half=True` adds the other children of
-each parent, from their other families.
+(the same parents, as in Gramps); `half=True` adds the birth children of
+each birth parent, from their other families -- half-siblings, not
+step-siblings.
 
 `blood_only=True` follows only birth links -- a child's `frel`/`mrel` of
-Birth -- leaving out adoptive, step and foster parents and children. It is
-worked out from `FamilyLinkGraph.parent_code` (as the shortest-path filter
-does) because the graph has no blood-only walk of its own; if Gramps core
-gains one, only `_parents`/`_children` below change.
+Birth -- leaving out adoptive, step and foster parents and children
+(`FamilyLinkGraph`'s `birth_only=`).
 
 `enclosed_by(gramps_id='P0042')` is every place inside P0042 at any depth
 (its towns, their villages, ...), and `encloses(...)` every place a place
@@ -81,6 +80,11 @@ place. The name `enclosed_by` is shared with a place's `enclosed_by`
 link, the one place directly above; GOQL keeps the two apart (a call is
 the function). A place the user can't see stops the walk the same way a
 person does.
+
+Limits: all of one query's calls return at most MAX_HANDLES handles
+together, and all of one request's person calls read at most MAX_READS
+people together (`ReadBudget`), whatever they return -- a walk past the
+end of the tree, or from many starting people, costs what it reads.
 """
 
 from __future__ import annotations
@@ -89,7 +93,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from gramps.gen.errors import HandleError
 from gramps.gen.lib import Place
-from gramps.gen.relationship import RelationshipCalculator
+from flask import has_request_context, request
 from gramps_object_query_language.functions import (
     Param,
     QueryFunction,
@@ -103,15 +107,19 @@ from ...types import Handle
 #: directly) one string; `None` for the one not given.
 Starts = Optional[Union[str, Tuple[str, ...]]]
 
-#: The most handles all of one query's calls may return together. Each
-#: handle is bound into the query's SQL as a parameter of its own, so this
-#: keeps a query well under SQLite's limit on them (32,766 in a stock
-#: build), keeps the SQL quick, and bounds how much one request can make
-#: the server walk. A call repeated with the same arguments counts once.
+#: The most handles all of one query's calls may return together, to keep
+#: the query's SQL small and quick: each handle is bound as a parameter of
+#: its own, every time its list is used. A call repeated with the same
+#: arguments counts once.
 MAX_HANDLES = 10_000
 
+#: The most people all of one request's person calls may read together,
+#: starting people included, whether or not they are returned. This is
+#: what bounds the work one request can make the server do.
+MAX_READS = 50_000
+
 #: The most people one `ancestors`/`descendants` call may start from. Each
-#: is looked up before the walk; the walk itself is bounded by MAX_HANDLES.
+#: is looked up before the walk; the walk itself is bounded by MAX_READS.
 MAX_START = 1_000
 
 #: No `generations=` means every generation; MAX_HANDLES still ends a walk
@@ -122,29 +130,44 @@ _BLOOD_ONLY = Param("blood_only", bool, False)
 _WITH_SPOUSES = Param("with_spouses", bool, False)
 _HALF = Param("half", bool, False)
 
-# only used for the codes parent_code returns
-_CALC = RelationshipCalculator()
-_BIRTH_CODES = (_CALC.REL_FATHER, _CALC.REL_MOTHER)
+#: Where a request keeps its ReadBudget.
+_BUDGET_KEY = "gramps_webapi.query_functions.read_budget"
 
 
-def _is_birth_link(graph: FamilyLinkGraph, child: Handle, parent: Handle) -> bool:
-    return graph.parent_code(_CALC, child, parent) in _BIRTH_CODES
+class ReadBudget:
+    """How many more people a request's person functions may read
+    (MAX_READS in all), shared by all their calls."""
+
+    def __init__(self) -> None:
+        self.left = MAX_READS
+
+    def spend(self, count: int, name: str) -> None:
+        """Count `count` more reads by `name()`; raises QueryFunctionError
+        once the request has read more than MAX_READS."""
+        self.left -= count
+        if self.left < 0:
+            raise QueryFunctionError(
+                f"{name}() went past the {MAX_READS:,} people one "
+                "request's functions may read; give fewer generations, "
+                "start from fewer people, or call fewer functions"
+            )
+
+
+def request_budget() -> ReadBudget:
+    """The current request's ReadBudget, or a new one outside a request.
+    It is kept in the WSGI environ, which lives exactly as long as the
+    request, so every query and filter rule in one request shares it."""
+    if not has_request_context():
+        return ReadBudget()
+    return request.environ.setdefault(_BUDGET_KEY, ReadBudget())
 
 
 def _parents(graph: FamilyLinkGraph, handle: Handle, blood_only: bool) -> List[Handle]:
-    return [
-        parent
-        for parent in graph.parents(handle)
-        if not blood_only or _is_birth_link(graph, handle, parent)
-    ]
+    return graph.parents(handle, birth_only=blood_only)
 
 
 def _children(graph: FamilyLinkGraph, handle: Handle, blood_only: bool) -> List[Handle]:
-    return [
-        child
-        for child in graph.children(handle)
-        if not blood_only or _is_birth_link(graph, child, handle)
-    ]
+    return graph.children(handle, birth_only=blood_only)
 
 
 def _spouses(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
@@ -156,13 +179,14 @@ def _siblings(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
 
 
 def _half_siblings(graph: FamilyLinkGraph, handle: Handle) -> List[Handle]:
-    """The children of the same families, and of each parent's other
-    families."""
-    parents = graph.parents(handle)
+    """The children of the same families, and the birth children of each
+    birth parent, from their other families: a step-parent's children
+    are not half-siblings."""
+    parents = graph.parents(handle, birth_only=True)
     graph.read(parents)
     found = dict.fromkeys(graph.siblings(handle))
     for parent in parents:
-        found.update(dict.fromkeys(graph.children(parent)))
+        found.update(dict.fromkeys(graph.children(parent, birth_only=True)))
     found.pop(handle, None)
     return list(found)
 
@@ -180,14 +204,17 @@ def _start_record(
         return None
 
 
-def _starts(db: Any, gramps_id: Starts, handle: Starts) -> List[Handle]:
+def _starts(
+    name: str, db: Any, gramps_id: Starts, handle: Starts, budget: ReadBudget
+) -> List[Handle]:
     """The starting people's handles, in order, leaving out any that don't
     exist or the user can't see -- see `_start_record`. GOQL passes a
-    tuple; one string is taken as a tuple of one."""
+    tuple; one string is taken as a tuple of one. Each lookup is a read."""
     by_id = gramps_id is not None
     names = gramps_id if by_id else handle
     if isinstance(names, str):
         names = (names,)
+    budget.spend(len(names or ()), name)
     starts: Dict[Handle, None] = {}  # in order, each once
     for name in names or ():
         if by_id:
@@ -221,6 +248,7 @@ def _walk(
     generations: Optional[int],
     blood_only: bool,
     limit: int,
+    budget: ReadBudget,
     min_generations: Optional[int] = None,
     with_spouses: bool = False,
 ) -> List[Handle]:
@@ -230,8 +258,8 @@ def _walk(
     are reached; with `with_spouses`, their spouses and partners too. A
     starting person is left out unless another one reaches them; one
     starting person alone is always left out. Raises QueryFunctionError
-    past `limit` people."""
-    starts = _starts(db, gramps_id, handle)
+    past `limit` people, or past the request's `budget` of reads."""
+    starts = _starts(name, db, gramps_id, handle, budget)
     if not starts:
         return []
     graph = FamilyLinkGraph.from_db(db)
@@ -256,7 +284,10 @@ def _walk(
     layer = starts
     climbed = 0
     while layer and (generations is None or climbed < generations):
-        # a whole generation is read at once
+        # a whole generation is read at once; the starting people were
+        # paid for when looked up
+        if climbed:
+            budget.spend(len(layer), name)
         graph.read(layer)
         far_enough = min_generations is None or climbed + 1 >= min_generations
         next_layer = []
@@ -293,11 +324,13 @@ def _relatives(
     gramps_id: Starts,
     handle: Starts,
     limit: int,
+    budget: ReadBudget,
 ) -> List[Handle]:
     """The people one `step` from any of the starting people, each once.
     A starting person is left out unless another one reaches them. Raises
-    QueryFunctionError past `limit` people."""
-    starts = _starts(db, gramps_id, handle)
+    QueryFunctionError past `limit` people, or past the request's `budget`
+    of reads."""
+    starts = _starts(name, db, gramps_id, handle, budget)
     if not starts:
         return []
     graph = FamilyLinkGraph.from_db(db)
@@ -373,16 +406,17 @@ def _walk_places(
 
 
 def query_functions(db: Any) -> List[QueryFunction]:
-    """`ancestors`, `descendants`, `spouses_of`, `siblings_of`, `enclosed_by` and
-    `encloses`, reading
-    through `db`, for GOQL's
+    """`ancestors`, `descendants`, `spouses_of`, `siblings_of`,
+    `enclosed_by` and `encloses`, reading through `db`, for GOQL's
     `functions=`. Make one list per request: it remembers each call's
     answer, so a call written in both `where_expr` and `select` walks the
-    tree once, and its calls share MAX_HANDLES between them.
+    tree once, and its calls share MAX_HANDLES between them. The people
+    they read count against the request's `ReadBudget`.
 
     With `db=None` the calls answer an empty list without reading anything,
     for checking an expression's arguments before it's run.
     """
+    budget = request_budget()
     answers: Dict[Tuple[Any, ...], List[Handle]] = {}
 
     def left() -> int:
@@ -428,6 +462,7 @@ def query_functions(db: Any) -> List[QueryFunction]:
                     generations,
                     blood_only,
                     left(),
+                    budget,
                     min_generations,
                     with_spouses,
                 )
@@ -437,14 +472,17 @@ def query_functions(db: Any) -> List[QueryFunction]:
             name, "Person", params, "Person", call, help_text, max_start=MAX_START
         )
 
-    def relatives_function(name, step, params, help_text):
+    def relatives_function(name, step, half_step, params, help_text):
+        """`half_step` is the step for `half=True`, `None` if it has none."""
+
         def call(gramps_id=None, handle=None, half=False):
             if db is None:
                 return []
             key = (name, gramps_id, handle, half)
             if key not in answers:
+                chosen = half_step if half and half_step else step
                 answers[key] = _relatives(
-                    name, db, step(half), gramps_id, handle, left()
+                    name, db, chosen, gramps_id, handle, left(), budget
                 )
             return answers[key]
 
@@ -478,13 +516,15 @@ def query_functions(db: Any) -> List[QueryFunction]:
         ),
         relatives_function(
             "spouses_of",
-            lambda half: _spouses,
+            _spouses,
+            None,
             (),
             "Spouses and partners",
         ),
         relatives_function(
             "siblings_of",
-            lambda half: _half_siblings if half else _siblings,
+            _siblings,
+            _half_siblings,
             (_HALF,),
             "Brothers and sisters",
         ),

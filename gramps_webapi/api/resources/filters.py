@@ -28,7 +28,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Sequence
 
 import gramps.gen.filters as filters
 from flask import Response, abort
@@ -39,8 +39,8 @@ from gramps.gen.filters import GenericFilter
 from gramps.gen.filters.rules import Rule
 from gramps.gen.lib.primaryobj import PrimaryObject
 from gramps.gen.proxy.proxybase import ProxyDbBase
-from gramps.gen.relationship import RelationshipCalculator
 from gramps_object_query_language.evaluator import evaluate_where
+from gramps_object_query_language.functions import QueryFunction
 from gramps_object_query_language.query import (
     CITATION,
     EVENT,
@@ -280,18 +280,18 @@ class MatchesQuery(GoqlRule):
         "Matches objects for which the given Gramps Object Query Language "
         "(GOQL) expression is true"
     )
+    # set per filter run in prepare()
+    _functions: Sequence[QueryFunction] = ()
 
     def prepare(self, db: Database, user) -> None:
         # `ancestors(...)` and the like read through the same `db`, so a
         # proxy decides who they can reach
-        self.functions = query_functions(db)
+        self._functions = query_functions(db)
         super().prepare(db, user)
 
     def get_where(self) -> Any:
         # raises QueryLangError (a ValueError) for invalid expressions
-        return compile_expr_for_spec(
-            self.spec, self.list[0], functions=getattr(self, "functions", ())
-        )
+        return compile_expr_for_spec(self.spec, self.list[0], functions=self._functions)
 
 
 def _matches_query_rule(spec: ObjectTypeSpec, objects: str) -> type[Rule]:

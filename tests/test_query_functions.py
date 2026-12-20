@@ -39,6 +39,7 @@ below.
 """
 
 import pytest
+from flask import Flask
 from gramps.gen.db import DbTxn
 from gramps.gen.db.utils import make_database
 from gramps.gen.lib import ChildRef, ChildRefType, Family, Person, Place, PlaceRef
@@ -295,6 +296,63 @@ def test_a_hidden_start_among_several_drops_out(tree, guest_db):
     }
 
 
+def test_reads_count_even_when_nothing_is_returned(tree, monkeypatch):
+    """descendants(G0) looks up great_grandpa and reads grandma, dad, kid
+    and the adoptee: 5 reads, whether or not min_generations leaves them
+    all out."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_READS", 5)
+    assert _call(db, "descendants", gramps_id="G0", min_generations=1000) == []
+    monkeypatch.setattr(query_functions_module, "MAX_READS", 4)
+    with pytest.raises(QueryFunctionError) as raised:
+        _call(db, "descendants", gramps_id="G0", min_generations=1000)
+    assert str(raised.value) == (
+        "descendants() went past the 4 people one request's functions may "
+        "read; give fewer generations, start from fewer people, or call fewer "
+        "functions"
+    )
+
+
+def test_starting_people_count_toward_the_budget(tree, monkeypatch):
+    """Each name is looked up, found or not."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_READS", 3)
+    with pytest.raises(QueryFunctionError, match="went past the 3 people"):
+        _call(db, "ancestors", gramps_id=("NO1", "NO2", "NO3", "NO4"))
+
+
+def test_a_querys_calls_share_the_budget(tree, monkeypatch):
+    """Calls that differ only in their arguments each pay for what they
+    read; a repeated call pays once."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_READS", 10)
+    repeated = " or ".join(
+        ["handle in descendants(gramps_id='G0', min_generations=1000)"] * 3
+    )
+    compile_expr_for_spec(PERSON, repeated, functions=query_functions(db))
+    different = " or ".join(
+        f"handle in descendants(gramps_id='G0', min_generations={1000 + i})"
+        for i in range(3)
+    )
+    with pytest.raises(QueryLangError, match="went past the 10 people"):
+        compile_expr_for_spec(PERSON, different, functions=query_functions(db))
+
+
+def test_a_request_shares_one_budget(tree, monkeypatch):
+    """Within a request every list of functions -- one per filter rule,
+    say -- draws on the same budget; outside one, each list has its own."""
+    db, _ = tree
+    monkeypatch.setattr(query_functions_module, "MAX_READS", 8)
+    for _ in range(3):
+        _call(db, "descendants", gramps_id="G0", min_generations=1000)
+    with Flask(__name__).test_request_context():
+        _call(db, "descendants", gramps_id="G0", min_generations=1000)
+        with pytest.raises(QueryFunctionError, match="went past the 8 people"):
+            _call(db, "descendants", gramps_id="G0", min_generations=1000)
+    with Flask(__name__).test_request_context():
+        _call(db, "descendants", gramps_id="G0", min_generations=1000)
+
+
 def test_several_starts_count_each_person_once_toward_the_limit(tree, monkeypatch):
     """dad's ancestors (3) and mom's (2) are 5 written as two calls, but
     grandpa is both: 4 people from one call."""
@@ -501,6 +559,64 @@ def test_relatives_through_a_proxy(tree, guest_db):
         handles, _call(guest_db, "descendants", gramps_id="G1", with_spouses=True)
     ) == {"dad", "mom", "kid", "adoptee"}
     assert _call(guest_db, "spouses_of", gramps_id="G2") == []
+
+
+@pytest.fixture(scope="module")
+def step_family():
+    """
+    a + b                 s + b            s + w
+      |                     |                |
+      c (birth)         c (step to s),     t (birth)
+                        h (birth)
+
+    `h` is `c`'s half-brother (both `b`'s); `t` is only a step-sibling,
+    through `c`'s stepfather `s`.
+    """
+    apply_patches()
+    db = make_database("sqlite")
+    db.load(":memory:")
+    people = {}
+    birth, step = ChildRefType.BIRTH, ChildRefType.STEPCHILD
+    with DbTxn("step", db) as trans:
+        for key in ("a", "b", "s", "w", "c", "h", "t"):
+            person = Person()
+            person.set_gramps_id(key.upper())
+            db.add_person(person, trans)
+            people[key] = person
+        for father, mother, children in (
+            ("a", "b", [("c", birth, birth)]),
+            ("s", "b", [("c", step, birth), ("h", birth, birth)]),
+            ("s", "w", [("t", birth, birth)]),
+        ):
+            family = Family()
+            family.set_father_handle(people[father].handle)
+            family.set_mother_handle(people[mother].handle)
+            for child, frel, mrel in children:
+                ref = ChildRef()
+                ref.set_reference_handle(people[child].handle)
+                ref.set_father_relation(frel)
+                ref.set_mother_relation(mrel)
+                family.add_child_ref(ref)
+            db.add_family(family, trans)
+            for child, _, _ in children:
+                people[child].add_parent_family_handle(family.handle)
+            for parent in (father, mother):
+                people[parent].add_family_handle(family.handle)
+        for person in people.values():
+            db.commit_person(person, trans)
+    yield db, {key: person.handle for key, person in people.items()}
+    db.close()
+
+
+def test_half_siblings_are_not_step_siblings(step_family):
+    db, handles = step_family
+    assert _keys(handles, _call(db, "siblings_of", gramps_id="C")) == {"h"}
+    assert _keys(handles, _call(db, "siblings_of", gramps_id="C", half=True)) == {"h"}
+    # t is s's birth child, so h and t are half-siblings
+    assert _keys(handles, _call(db, "siblings_of", gramps_id="H", half=True)) == {
+        "c",
+        "t",
+    }
 
 
 def test_min_generations_past_generations_is_an_error(tree):

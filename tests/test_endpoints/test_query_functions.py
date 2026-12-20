@@ -36,8 +36,10 @@ events happened.
 
 import json
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 
+from gramps_webapi.api.resources import query_functions as query_functions_module
 from gramps_webapi.auth.const import ROLE_GUEST, ROLE_OWNER
 
 from . import BASE_URL, get_test_client
@@ -172,7 +174,10 @@ class TestQueryFunctions(unittest.TestCase):
                 ),
                 gramps_id,
             )
-            parents = f"ancestors(gramps_id='{gramps_id}', generations=1)"
+            # half-siblings share a birth parent, so step-parents are left out
+            parents = (
+                f"ancestors(gramps_id='{gramps_id}', generations=1, blood_only=True)"
+            )
             self.assertEqual(
                 self._same_for_every_role(
                     "/people/query/",
@@ -280,6 +285,50 @@ class TestQueryFunctions(unittest.TestCase):
         )
         self.assertEqual(rv.status_code, 422)
         self.assertIn("did you mean generations", json.dumps(rv.json))
+
+    def test_reads_are_limited_even_when_nothing_is_returned(self):
+        """Walks past the end of the tree return nothing but still read
+        I0106's descendants; different calls each pay, so a request can't
+        get around the limit by writing many of them."""
+        calls = " or ".join(
+            f"handle in descendants(gramps_id='I0106', min_generations={1000 + i})"
+            for i in range(20)
+        )
+        for role in ROLES:
+            self.assertEqual(self._ids(role, "/people/query/", calls), [])
+            with patch.object(query_functions_module, "MAX_READS", 100):
+                rv = self.client.post(
+                    BASE_URL + "/people/query/",
+                    json={"where_expr": calls},
+                    headers=fetch_header(self.client, role=role),
+                )
+            self.assertEqual(rv.status_code, 422)
+            self.assertIn("went past the 100 people", json.dumps(rv.json))
+
+    def test_a_filters_rules_share_the_read_limit(self):
+        call = "handle in descendants(gramps_id='I0106', min_generations={})"
+        one = {"rules": [{"name": "MatchesQuery", "values": [call.format(1000)]}]}
+        many = {
+            "function": "or",
+            "rules": [
+                {"name": "MatchesQuery", "values": [call.format(1000 + i)]}
+                for i in range(20)
+            ],
+        }
+        for role in ROLES:
+            with patch.object(query_functions_module, "MAX_READS", 100):
+                rv = self.client.get(
+                    BASE_URL + "/people/?" + urlencode({"rules": json.dumps(one)}),
+                    headers=fetch_header(self.client, role=role),
+                )
+                self.assertEqual(rv.status_code, 200, rv.json)
+                self.assertEqual(rv.json, [])
+                rv = self.client.get(
+                    BASE_URL + "/people/?" + urlencode({"rules": json.dumps(many)}),
+                    headers=fetch_header(self.client, role=role),
+                )
+            self.assertEqual(rv.status_code, 422, rv.json)
+            self.assertIn("went past the 100 people", json.dumps(rv.json))
 
     def test_enclosed_by_and_encloses(self):
         self.assertEqual(
