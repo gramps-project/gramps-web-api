@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 import uuid
 
 import pytest
@@ -321,6 +322,47 @@ def test_more_handles_than_sql_variables(indexer):
         if indexer.dialect == "sqlite":
             sa.event.remove(indexer.engine, "connect", limit_variables)
             indexer.engine.dispose()
+
+
+def test_concurrent_writers(indexer):
+    """Two writers adding the same objects at once, as a full reindex does
+    alongside an incremental one that fell back to a full reindex.
+
+    The first writer pauses between deleting the objects' rows and inserting
+    them. Without a lock, the second writer inserts them meanwhile and the
+    first one's insert fails on PostgreSQL with a duplicate key.
+    """
+    url = indexer.engine.url.render_as_string(hide_password=False)
+    other = SearchIndexer(tree=indexer.tree, db_url=url)
+    events = [event(f"E{i}", "x") for i in range(10)]
+    other_done = threading.Event()
+
+    def add_other():
+        other._add_objects(events)
+        other_done.set()
+
+    thread = threading.Thread(target=add_other)
+    delete = indexer._delete
+
+    def delete_then_wait(conn, handles):
+        delete(conn, handles)
+        thread.start()
+        # with the lock, the other writer can't finish before this one
+        # commits, so the wait times out
+        other_done.wait(timeout=2)
+
+    indexer._delete = delete_then_wait
+    indexer._add_objects(events)
+    thread.join()
+    # an exception in the thread doesn't reach join(), so check it finished
+    assert other_done.is_set(), "the second writer failed"
+    assert indexer.count(include_private=True) == len(events)
+    with indexer.engine.connect() as conn:
+        docs = conn.execute(
+            sa.text("SELECT COUNT(*) FROM search_doc WHERE tree = :tree"),
+            {"tree": indexer.tree},
+        ).scalar()
+    assert docs == len(events)
 
 
 def test_sifts_tables_dropped(tmp_path):

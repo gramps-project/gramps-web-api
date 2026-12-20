@@ -22,7 +22,8 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Iterable, List
+from contextlib import contextmanager
+from typing import Any, Dict, Iterable, Iterator, List
 
 import sqlalchemy as sa
 from gramps.gen.db.base import DbReadBase
@@ -57,6 +58,25 @@ class SearchIndexer:
 
     def _write(self):
         return self.engine.connect().execution_options(write=True)
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sa.Connection]:
+        """Open a write transaction, the only one writing this tree's index.
+
+        Rows are replaced by deleting and then inserting them, and on
+        PostgreSQL deleting rows that don't exist yet locks nothing: two
+        writers adding the same object would both insert it. Every writer
+        (full and incremental reindex, per-transaction updates) therefore
+        waits for this lock, held until the transaction ends. SQLite needs
+        none, since its first write already locks the whole database.
+        """
+        with self._write() as conn, conn.begin():
+            if self.dialect == "postgresql":
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"search-index:{self.tree}"},
+                )
+            yield conn
 
     def is_built(self) -> bool:
         """Whether the tree's index was fully built.
@@ -100,7 +120,7 @@ class SearchIndexer:
     def _add_objects(self, rows: List[ObjectRows]) -> None:
         """Add objects to the index, replacing their previous rows."""
         tree = self.tree
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             self._delete(conn, [obj.handle for obj in rows])
             objs = [
                 {
@@ -162,7 +182,7 @@ class SearchIndexer:
         return max(100, total // 10)
 
     def _delete_all(self) -> None:
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             for table in (*_TABLES, "search_meta"):
                 conn.execute(
                     sa.text(f"DELETE FROM {table} WHERE tree = :tree"),
@@ -170,7 +190,7 @@ class SearchIndexer:
                 )
 
     def _mark_built(self) -> None:
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             conn.execute(
                 sa.text("DELETE FROM search_meta WHERE tree = :tree"),
                 {"tree": self.tree},
@@ -214,7 +234,7 @@ class SearchIndexer:
         """
         if self.dialect != "sqlite":
             return
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             conn.exec_driver_sql("PRAGMA optimize=0x10002")
 
     def _indexed_timestamps(self) -> Dict[str, set[tuple[str, float]]]:
@@ -256,7 +276,7 @@ class SearchIndexer:
                 (class_name, handle) for handle, _ in sorted(db_items - ix_items)
             ]
         total = len(deleted) + len(changed)
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             self._delete(conn, deleted)
         if progress_cb:
             for i in range(len(deleted)):
@@ -278,7 +298,7 @@ class SearchIndexer:
         References to it from other objects stay, but lead nowhere: a
         reference only counts if its target is in the index.
         """
-        with self._write() as conn, conn.begin():
+        with self._transaction() as conn:
             self._delete(conn, [handle])
 
     def add_or_update_object(

@@ -25,7 +25,13 @@ import pytest
 
 # Configuration from the environment, such as the dev container's, would
 # override the config each test sets up, so tests must never see it.
-for _key in [key for key in os.environ if key.startswith("GRAMPSWEB_")]:
+# GRAMPSWEB_TEST_* variables configure the tests themselves (e.g. the
+# PostgreSQL server CI provides) and aren't app config, so they are kept.
+for _key in [
+    key
+    for key in os.environ
+    if key.startswith("GRAMPSWEB_") and not key.startswith("GRAMPSWEB_TEST_")
+]:
     del os.environ[_key]
 
 
