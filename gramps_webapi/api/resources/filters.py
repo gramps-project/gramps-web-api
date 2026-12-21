@@ -592,7 +592,18 @@ def _validate_rule_parms(
                 422, f"Rule {name} values must be strings, numbers or booleans"
             )
     str_values = str_values[: len(rule_class.labels)]
-    if issubclass(rule_class, MatchesQuery) and str_values:
+    if issubclass(rule_class, MatchesQuery):
+        if not str_values:
+            abort_with_message(
+                422,
+                f"Invalid {name} expression",
+                error_type="invalid_query",
+                extra={
+                    "messages": _nest_messages(
+                        path + ("values",), ["A GOQL expression is required."]
+                    )
+                },
+            )
         try:
             compile_expr_for_spec(rule_class.spec, str_values[0])
         except _GOQL_ERRORS as error:
@@ -772,6 +783,26 @@ def build_filter(
             _build_rule_instance(rule_parms, namespace, path + ("rules", index))
         )
     return filter_object
+
+
+def abort_on_rule_errors(
+    generic_filter: GenericFilter, message: str, path: RequestPath
+) -> GenericFilter:
+    """Return `generic_filter`, changed to abort with the same 422 as the list
+    endpoints when one of its rules can't be evaluated, for a filter that runs
+    outside `apply_filter`, such as an export's. Some mistakes, like a rule
+    given fewer values than it needs, only show when the filter runs.
+    """
+    apply = generic_filter.apply
+
+    def checked_apply(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return apply(*args, **kwargs)
+        except _RULE_VALUE_ERRORS as exc:
+            _abort_rule_error(message, path, exc)
+
+    generic_filter.apply = checked_apply
+    return generic_filter
 
 
 def apply_filter(

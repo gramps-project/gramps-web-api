@@ -728,6 +728,36 @@ class TestExportersFileRules(unittest.TestCase):
         error = self._error(rv, 422)
         self.assertEqual(error["message"], "Nested filters are not supported here")
 
+    def test_rules_evaluation_error(self):
+        """A filter that fails when it runs is a 422, as on the list endpoints,
+        for plugin exporters and GEDCOM 7 alike."""
+        # HasNameOf needs more values than this, which only shows when it runs
+        query = "person_rules=" + _rules({"name": "HasNameOf", "values": ["x"]})
+        header = fetch_header(self.client)
+        for extension in ["gramps", "ged7"]:
+            rv = self.client.get(f"{TEST_URL}{extension}/file?{query}", headers=header)
+            error = self._error(rv, 422)
+            self.assertEqual(
+                error["message"], "Filter person_rules could not be evaluated"
+            )
+            self.assertIn("person_rules", error["messages"]["query"])
+        rv = self.client.post(f"{TEST_URL}gramps/file?{query}", headers=header)
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Filter person_rules could not be evaluated")
+
+    def test_rules_goql_expression_missing(self):
+        """A MatchesQuery without an expression is refused before queuing."""
+        header = fetch_header(self.client)
+        with patch("gramps_webapi.api.resources.exporters.run_task") as run_task:
+            rv = self.client.post(
+                f"{TEST_URL}gramps/file?person_rules="
+                + _rules({"name": "MatchesQuery", "values": []}),
+                headers=header,
+            )
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Invalid MatchesQuery expression")
+        run_task.assert_not_called()
+
     def test_post_rules(self):
         """The export job uses the filter."""
         header = fetch_header(self.client)
