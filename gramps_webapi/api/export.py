@@ -43,9 +43,10 @@ from gramps.gen.proxy import (
     ReferencedBySelectionProxyDb,
 )
 from gramps.gen.user import User
+from werkzeug.exceptions import HTTPException
 
 from ..const import DISABLED_EXPORTERS
-from .resources.filters import build_filter, load_filter_parms
+from .resources.filters import abort_on_rule_errors, build_filter, load_filter_parms
 from .resources.util import truncate_import_report
 from .snapshot import consistent_read
 from .util import UserTaskProgress, abort_with_message, get_locale_for_language
@@ -315,8 +316,11 @@ def prepare_options(db_handle: DbReadBase, args: Dict):
     for name, (namespace, attribute) in EXPORT_RULES.items():
         filter_parms = load_export_rules(args, name)
         if filter_parms is not None:
-            export_filter = build_filter(
-                filter_parms, namespace, ("query", f"{name}_rules")
+            path = ("query", f"{name}_rules")
+            export_filter = abort_on_rule_errors(
+                build_filter(filter_parms, namespace, path),
+                f"Filter {name}_rules could not be evaluated",
+                path,
             )
             setattr(options, attribute, export_filter)
     try:
@@ -407,6 +411,9 @@ def run_gedcom7_export(
             abort_with_message(422, f"The family tree cannot be exported: {e}")
         current_app.logger.exception("GEDCOM 7 export produced an invalid file")
         abort_with_message(500, f"Export failed: {e}")
+    except HTTPException:
+        # e.g. a filter from the request that can't be evaluated: a 422
+        raise
     except Exception as e:
         current_app.logger.exception("GEDCOM 7 export failed")
         abort_with_message(500, f"Export failed: {e}")
