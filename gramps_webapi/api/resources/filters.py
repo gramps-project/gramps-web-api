@@ -26,7 +26,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 from typing import Any, NoReturn
 
@@ -278,10 +278,13 @@ class MatchesQuery(GoqlRule):
         "Matches objects for which the given Gramps Object Query Language "
         "(GOQL) expression is true"
     )
+    # values for the expression's `Env.NAME`s, set by `build_filter` for a
+    # filter sent with them (an export's `env`)
+    env: Mapping[str, Any] | None = None
 
     def get_where(self) -> Any:
         # raises QueryLangError (a ValueError) for invalid expressions
-        return compile_expr_for_spec(self.spec, self.list[0])
+        return compile_expr_for_spec(self.spec, self.list[0], env=self.env)
 
 
 def _matches_query_rule(spec: ObjectTypeSpec, objects: str) -> type[Rule]:
@@ -561,7 +564,10 @@ def get_custom_filters(
 
 
 def _validate_rule_parms(
-    rule_parms: dict[str, Any], namespace: str, path: RequestPath = ()
+    rule_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = (),
+    env: Mapping[str, Any] | None = None,
 ) -> tuple[type[Rule], list[str]]:
     """Return the rule class and its values as strings, aborting on invalid input.
 
@@ -605,24 +611,29 @@ def _validate_rule_parms(
                 },
             )
         try:
-            compile_expr_for_spec(rule_class.spec, str_values[0])
+            compile_expr_for_spec(rule_class.spec, str_values[0], env=env)
         except _GOQL_ERRORS as error:
             _abort_rule_error(f"Invalid {name} expression", path + ("values", 0), error)
     return rule_class, str_values
 
 
 def _validate_filter_parms(
-    filter_parms: dict[str, Any], namespace: str, path: RequestPath, depth: int = 0
+    filter_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath,
+    depth: int = 0,
+    env: Mapping[str, Any] | None = None,
 ) -> None:
     """Validate a (possibly nested) filter spec, found at `path` in the
-    request, before evaluating it.
+    request, before evaluating it, with `env` supplying the `Env.NAME`
+    values of its GOQL expressions.
     """
     if depth >= MAX_FILTER_DEPTH:
         abort_with_message(400, "Filter nesting depth exceeded")
     for index, item in enumerate(filter_parms["rules"]):
         item_path = path + ("rules", index)
         if "name" in item:
-            _validate_rule_parms(item, namespace, item_path)
+            _validate_rule_parms(item, namespace, item_path, env)
             continue
         sub_namespace = item.get("namespace", namespace)
         if (
@@ -632,15 +643,22 @@ def _validate_filter_parms(
             abort_with_message(
                 400, f"Unsupported namespace bridge: {namespace} → {sub_namespace}"
             )
-        _validate_filter_parms(item, sub_namespace, item_path, depth + 1)
+        _validate_filter_parms(item, sub_namespace, item_path, depth + 1, env)
 
 
 def _build_rule_instance(
-    rule_parms: dict[str, Any], namespace: str, path: RequestPath = ()
+    rule_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = (),
+    env: Mapping[str, Any] | None = None,
 ) -> Rule:
-    """Instantiate a single rule from its parameter dict, found at `path`."""
-    rule_class, values = _validate_rule_parms(rule_parms, namespace, path)
-    return rule_class(values, use_regex=rule_parms.get("regex", False))
+    """Instantiate a single rule from its parameter dict, found at `path`,
+    giving a GOQL rule the `Env.NAME` values in `env`."""
+    rule_class, values = _validate_rule_parms(rule_parms, namespace, path, env)
+    rule = rule_class(values, use_regex=rule_parms.get("regex", False))
+    if env is not None and isinstance(rule, MatchesQuery):
+        rule.env = env
+    return rule
 
 
 def _apply_filter_parms(
@@ -728,10 +746,15 @@ def _apply_filter_parms(
 
 
 def load_filter_parms(
-    rules: str, namespace: str, path: RequestPath, flat: bool = False
+    rules: str,
+    namespace: str,
+    path: RequestPath,
+    flat: bool = False,
+    env: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Parse and validate a filter sent as JSON, found at `path` in the
-    request, aborting with 400 or 422 if it is invalid.
+    request, aborting with 400 or 422 if it is invalid. `env` supplies the
+    `Env.NAME` values of its GOQL expressions.
 
     With `flat`, nested filters are refused, for callers that turn the
     filter into a Gramps `GenericFilter` with `build_filter`.
@@ -759,15 +782,19 @@ def load_filter_parms(
                         )
                     },
                 )
-    _validate_filter_parms(filter_parms, namespace, path)
+    _validate_filter_parms(filter_parms, namespace, path, env=env)
     return filter_parms
 
 
 def build_filter(
-    filter_parms: dict[str, Any], namespace: str, path: RequestPath = ("json",)
+    filter_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = ("json",),
+    env: Mapping[str, Any] | None = None,
 ) -> GenericFilter:
     """Build a flat GenericFilter from a filter spec found at `path` in the
-    request: a named custom filter to save, or a filter for an export.
+    request: a named custom filter to save, or a filter for an export, whose
+    GOQL rules get the `Env.NAME` values in `env`.
     """
     filter_object = filters.GenericFilterFactory(namespace)()
     if "name" in filter_parms:
@@ -780,7 +807,7 @@ def build_filter(
         filter_object.set_invert(filter_parms["invert"])
     for index, rule_parms in enumerate(filter_parms["rules"]):
         filter_object.add_rule(
-            _build_rule_instance(rule_parms, namespace, path + ("rules", index))
+            _build_rule_instance(rule_parms, namespace, path + ("rules", index), env)
         )
     return filter_object
 

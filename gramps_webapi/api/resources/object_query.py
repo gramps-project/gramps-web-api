@@ -338,7 +338,7 @@ def _build_where(
         _abort_invalid_query(error, "where_expr")
 
 
-class _RecordingEnv(Mapping):
+class RecordingEnv(Mapping):
     """The request's `env`, recording which names an expression looked up,
     so `_check_env_used` can tell whether any expression used it.
     """
@@ -362,12 +362,12 @@ class _RecordingEnv(Mapping):
         return len(self._env)
 
 
-def _request_env(args: dict) -> Optional[_RecordingEnv]:
+def _request_env(args: dict) -> Optional[RecordingEnv]:
     env = args.get("env")
-    return None if env is None else _RecordingEnv(env)
+    return None if env is None else RecordingEnv(env)
 
 
-def _check_env_used(args: dict, env: Optional[_RecordingEnv]) -> None:
+def _check_env_used(args: dict, env: Optional[RecordingEnv]) -> None:
     """Reject a non-empty `env` that no expression used when there is no
     `where_expr`: the caller meant to filter (by bookmarks, say), and
     ignoring `env` would return every row instead.
