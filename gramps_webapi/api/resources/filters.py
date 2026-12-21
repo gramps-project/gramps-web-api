@@ -716,8 +716,48 @@ def _apply_filter_parms(
     return [h for h in handles if h in combined]
 
 
-def build_filter(filter_parms: dict[str, Any], namespace: str) -> GenericFilter:
-    """Build a flat GenericFilter for named custom filter persistence."""
+def load_filter_parms(
+    rules: str, namespace: str, path: RequestPath, flat: bool = False
+) -> dict[str, Any]:
+    """Parse and validate a filter sent as JSON, found at `path` in the
+    request, aborting with 400 or 422 if it is invalid.
+
+    With `flat`, nested filters are refused, for callers that turn the
+    filter into a Gramps `GenericFilter` with `build_filter`.
+    """
+    try:
+        filter_parms = FilterSchema().load(json.loads(rules))
+    except json.JSONDecodeError:
+        abort_with_message(400, "Error decoding JSON")
+    except ValidationError as error:
+        abort_with_message(
+            422,
+            "Filter does not adhere to schema",
+            extra={"messages": _nest_messages(path, error.messages)},
+        )
+    if flat:
+        for index, item in enumerate(filter_parms["rules"]):
+            if "name" not in item:
+                abort_with_message(
+                    422,
+                    "Nested filters are not supported here",
+                    extra={
+                        "messages": _nest_messages(
+                            path + ("rules", index),
+                            ["Use a list of rules, without nested filters."],
+                        )
+                    },
+                )
+    _validate_filter_parms(filter_parms, namespace, path)
+    return filter_parms
+
+
+def build_filter(
+    filter_parms: dict[str, Any], namespace: str, path: RequestPath = ("json",)
+) -> GenericFilter:
+    """Build a flat GenericFilter from a filter spec found at `path` in the
+    request: a named custom filter to save, or a filter for an export.
+    """
     filter_object = filters.GenericFilterFactory(namespace)()
     if "name" in filter_parms:
         filter_object.set_name(filter_parms["name"])
@@ -729,7 +769,7 @@ def build_filter(filter_parms: dict[str, Any], namespace: str) -> GenericFilter:
         filter_object.set_invert(filter_parms["invert"])
     for index, rule_parms in enumerate(filter_parms["rules"]):
         filter_object.add_rule(
-            _build_rule_instance(rule_parms, namespace, ("json", "rules", index))
+            _build_rule_instance(rule_parms, namespace, path + ("rules", index))
         )
     return filter_object
 
@@ -763,17 +803,7 @@ def apply_filter(
         abort(404)
 
     rules_path: RequestPath = ("query", f"{param_prefix}rules")
-    try:
-        filter_parms = FilterSchema().load(json.loads(args["rules"]))
-    except json.JSONDecodeError:
-        abort_with_message(400, "Error decoding JSON")
-    except ValidationError as error:
-        abort_with_message(
-            422,
-            "Filter does not adhere to schema",
-            extra={"messages": _nest_messages(rules_path, error.messages)},
-        )
-    _validate_filter_parms(filter_parms, namespace, rules_path)
+    filter_parms = load_filter_parms(args["rules"], namespace, rules_path)
 
     if handles is None:
         query_method = db_handle.method("get_%s_handles", namespace)
