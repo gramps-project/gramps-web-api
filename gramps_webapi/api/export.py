@@ -45,6 +45,7 @@ from gramps.gen.proxy import (
 from gramps.gen.user import User
 
 from ..const import DISABLED_EXPORTERS
+from .resources.filters import build_filter, load_filter_parms
 from .resources.util import truncate_import_report
 from .snapshot import consistent_read
 from .util import UserTaskProgress, abort_with_message, get_locale_for_language
@@ -67,6 +68,15 @@ GEDCOM7_EXPORTER = {
     "description": "GEDCOM 7 is used to transfer data between genealogy programs.",
     "extension": GEDCOM7_EXTENSION,
     "module": "gramps_gedcom7",
+}
+
+# The export's filters that can also be given as a filter in the request,
+# `<name>_rules`: the namespace of each, and the ExportOptions attribute
+# that holds it
+EXPORT_RULES = {
+    "person": ("Person", "pfilter"),
+    "event": ("Event", "efilter"),
+    "note": ("Note", "nfilter"),
 }
 
 # mimetypes.init()
@@ -231,6 +241,33 @@ def get_exporters(extension: str | None = None):
     return exporters
 
 
+def load_export_rules(args: Dict, name: str) -> dict | None:
+    """Return the filter sent as `<name>_rules`, parsed and validated, or
+    None if there is none; aborts with 400 or 422 if it is invalid.
+
+    Called in the request before an export job is queued, so that errors
+    reach the client, and again when the job builds its options.
+    """
+    rules = args.get(f"{name}_rules")
+    if rules is None:
+        return None
+    if args.get(name) is not None:
+        abort_with_message(
+            422,
+            f"Use either {name} or {name}_rules, not both",
+            extra={"messages": {"query": {f"{name}_rules": [f"Also given: {name}"]}}},
+        )
+    return load_filter_parms(
+        rules, EXPORT_RULES[name][0], ("query", f"{name}_rules"), flat=True
+    )
+
+
+def check_export_rules(args: Dict) -> None:
+    """Abort with 400 or 422 if any `<name>_rules` in `args` is invalid."""
+    for name in EXPORT_RULES:
+        load_export_rules(args, name)
+
+
 def prepare_options(db_handle: DbReadBase, args: Dict):
     """Prepare the export options."""
     options = ExportOptions()
@@ -275,6 +312,13 @@ def prepare_options(db_handle: DbReadBase, args: Dict):
             options.set_note_filter(args["note"])
         except ValueError as exc:
             abort_with_message(422, str(exc))
+    for name, (namespace, attribute) in EXPORT_RULES.items():
+        filter_parms = load_export_rules(args, name)
+        if filter_parms is not None:
+            export_filter = build_filter(
+                filter_parms, namespace, ("query", f"{name}_rules")
+            )
+            setattr(options, attribute, export_filter)
     try:
         options.set_proxy_order(args["sequence"])
     except ValueError as exc:
