@@ -758,6 +758,72 @@ class TestExportersFileRules(unittest.TestCase):
         self.assertEqual(error["message"], "Invalid MatchesQuery expression")
         run_task.assert_not_called()
 
+    def test_env(self):
+        """`env` supplies the values of Env.NAMEs in a GOQL filter."""
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        rv = self._get(
+            "person_rules=" + _rules(_goql("handle == Env.HOME_PERSON")) + "&env=" + env
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
+    def test_env_list(self):
+        """A list value in `env` works with `in`."""
+        env = quote(json.dumps({"IDS": ["I0044", "I0045"]}))
+        rv = self._get(
+            "person_rules=" + _rules(_goql("gramps_id in Env.IDS")) + "&env=" + env
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(len(_person_handles(rv.data)), 2)
+        self.assertIn(b"GNUJQCL9MD64AM56OH", _person_handles(rv.data))
+
+    def test_env_missing(self):
+        """An Env.NAME with no value is refused before queuing, naming the
+        filter."""
+        header = fetch_header(self.client)
+        with patch("gramps_webapi.api.resources.exporters.run_task") as run_task:
+            rv = self.client.post(
+                f"{TEST_URL}gramps/file?person_rules="
+                + _rules(_goql("handle == Env.HOME_PERSON")),
+                headers=header,
+            )
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Invalid MatchesQuery expression")
+        self.assertIn("person_rules", error["messages"]["query"])
+        run_task.assert_not_called()
+
+    def test_env_unused(self):
+        """An `env` that no filter uses is refused, rather than ignored."""
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        for query in [
+            "env=" + env,
+            "person_rules=" + _rules(_goql("gramps_id == 'I0044'")) + "&env=" + env,
+        ]:
+            error = self._error(self._get(query), 422)
+            self.assertIn("env", error["messages"]["query"])
+
+    def test_env_invalid(self):
+        """`env` must be a JSON object."""
+        query = "person_rules=" + _rules(_goql("handle == Env.HOME_PERSON"))
+        self._error(self._get(query + "&env=" + quote("{not json")), 400)
+        error = self._error(self._get(query + "&env=" + quote('["x"]')), 422)
+        self.assertIn("env", error["messages"]["query"])
+
+    def test_post_env(self):
+        """The export job gets `env` too."""
+        header = fetch_header(self.client)
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        rv = self.client.post(
+            f"{TEST_URL}gramps/file?compress=0&person_rules="
+            + _rules(_goql("handle == Env.HOME_PERSON"))
+            + "&env="
+            + env,
+            headers=header,
+        )
+        self.assertEqual(rv.status_code, 201)
+        rv = self.client.get(rv.json["url"], headers=header)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
     def test_post_rules(self):
         """The export job uses the filter."""
         header = fetch_header(self.client)

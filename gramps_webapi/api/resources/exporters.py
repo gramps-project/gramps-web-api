@@ -98,6 +98,19 @@ class ExporterFileQueryArgs(Schema):
             "description": "Year to treat as 'current' when evaluating whether someone may still be alive. Defaults to the actual current year."
         },
     )
+    env = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Values for `Env.NAME` references in the GOQL of "
+            "`person_rules`, `event_rules` and `note_rules`, as a JSON object, as "
+            "in the query endpoints' `env`: e.g. "
+            '{"HOME_PERSON": "<handle>", "BOOKMARKS": ["<handle>", ...]}. '
+            "Each value is a string, number, boolean, null, or a list of those. "
+            "An `Env.NAME` with no value here is rejected, and so is an `env` "
+            "that no filter uses."
+        },
+    )
     event = fields.Str(
         load_default=None,
         metadata={

@@ -23,10 +23,11 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import uuid
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 import gramps_gedcom7
 from celery import Task
@@ -47,6 +48,7 @@ from werkzeug.exceptions import HTTPException
 
 from ..const import DISABLED_EXPORTERS
 from .resources.filters import abort_on_rule_errors, build_filter, load_filter_parms
+from .resources.object_query import RecordingEnv
 from .resources.util import truncate_import_report
 from .snapshot import consistent_read
 from .util import UserTaskProgress, abort_with_message, get_locale_for_language
@@ -242,31 +244,72 @@ def get_exporters(extension: str | None = None):
     return exporters
 
 
-def load_export_rules(args: Dict, name: str) -> dict | None:
-    """Return the filter sent as `<name>_rules`, parsed and validated, or
-    None if there is none; aborts with 400 or 422 if it is invalid.
+def _load_export_env(args: Dict) -> RecordingEnv | None:
+    """Return the request's `env`, the values for `Env.NAME`s in the GOQL of
+    `<name>_rules`, as a JSON object of names to values; aborts with 400 or
+    422 if it isn't one."""
+    raw = args.get("env")
+    if raw is None:
+        return None
+    try:
+        env = json.loads(raw)
+    except json.JSONDecodeError:
+        abort_with_message(
+            400,
+            "Error decoding JSON",
+            extra={"messages": {"query": {"env": ["Not valid JSON."]}}},
+        )
+    if not isinstance(env, dict):
+        abort_with_message(
+            422,
+            "'env' must be a JSON object",
+            extra={"messages": {"query": {"env": ["Not a JSON object."]}}},
+        )
+    return RecordingEnv(env)
+
+
+def load_export_rules(
+    args: Dict,
+) -> tuple[dict[str, dict[str, Any]], Mapping[str, Any] | None]:
+    """Return the filters sent as `<name>_rules`, parsed and validated, by
+    name, and the `env` their GOQL uses; aborts with 400 or 422 if any is
+    invalid, or if `env` is given and no filter uses it.
 
     Called in the request before an export job is queued, so that errors
     reach the client, and again when the job builds its options.
     """
-    rules = args.get(f"{name}_rules")
-    if rules is None:
-        return None
-    if args.get(name) is not None:
+    env = _load_export_env(args)
+    loaded = {}
+    for name, (namespace, _attribute) in EXPORT_RULES.items():
+        rules = args.get(f"{name}_rules")
+        if rules is None:
+            continue
+        if args.get(name) is not None:
+            abort_with_message(
+                422,
+                f"Use either {name} or {name}_rules, not both",
+                extra={
+                    "messages": {"query": {f"{name}_rules": [f"Also given: {name}"]}}
+                },
+            )
+        loaded[name] = load_filter_parms(
+            rules, namespace, ("query", f"{name}_rules"), flat=True, env=env
+        )
+    if env and not env.used:
+        # ignoring it would export more than the client asked for
         abort_with_message(
             422,
-            f"Use either {name} or {name}_rules, not both",
-            extra={"messages": {"query": {f"{name}_rules": [f"Also given: {name}"]}}},
+            "'env' is only used by Env.NAME references in person_rules, "
+            "event_rules or note_rules, but none uses it",
+            extra={"messages": {"query": {"env": ["Not used by any filter."]}}},
         )
-    return load_filter_parms(
-        rules, EXPORT_RULES[name][0], ("query", f"{name}_rules"), flat=True
-    )
+    return loaded, env
 
 
 def check_export_rules(args: Dict) -> None:
-    """Abort with 400 or 422 if any `<name>_rules` in `args` is invalid."""
-    for name in EXPORT_RULES:
-        load_export_rules(args, name)
+    """Abort with 400 or 422 if any `<name>_rules` in `args`, or `env`, is
+    invalid."""
+    load_export_rules(args)
 
 
 def prepare_options(db_handle: DbReadBase, args: Dict):
@@ -313,16 +356,16 @@ def prepare_options(db_handle: DbReadBase, args: Dict):
             options.set_note_filter(args["note"])
         except ValueError as exc:
             abort_with_message(422, str(exc))
-    for name, (namespace, attribute) in EXPORT_RULES.items():
-        filter_parms = load_export_rules(args, name)
-        if filter_parms is not None:
-            path = ("query", f"{name}_rules")
-            export_filter = abort_on_rule_errors(
-                build_filter(filter_parms, namespace, path),
-                f"Filter {name}_rules could not be evaluated",
-                path,
-            )
-            setattr(options, attribute, export_filter)
+    loaded, env = load_export_rules(args)
+    for name, filter_parms in loaded.items():
+        namespace, attribute = EXPORT_RULES[name]
+        path = ("query", f"{name}_rules")
+        export_filter = abort_on_rule_errors(
+            build_filter(filter_parms, namespace, path, env=env),
+            f"Filter {name}_rules could not be evaluated",
+            path,
+        )
+        setattr(options, attribute, export_filter)
     try:
         options.set_proxy_order(args["sequence"])
     except ValueError as exc:
