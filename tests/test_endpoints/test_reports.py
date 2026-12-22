@@ -23,6 +23,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -612,3 +613,71 @@ class TestReportsMediaOutsideMediaDir(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(rv.status_code, 422)
+
+
+class TestReportsGraphvizNoteInjection(unittest.TestCase):
+    """A graph report's free-text note must not inject Graphviz statements.
+
+    The note is written into the Graphviz file as a quoted label. Gramps
+    escaped `"` but not `\`, so a value ending in a backslash could close
+    the label early and have the rest read as graph code, e.g. a node that
+    makes `dot` read a server file. A future_gramps patch escapes `\` too.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        """Test class setup."""
+        cls.name = "reportdotnote"
+        cls.dbman = CLIDbManager(DbState())
+        cls.dbman.create_new_db_cli(cls.name, dbid="sqlite")
+        with patch.dict("os.environ", {ENV_CONFIG_FILE: TEST_EMPTY_GRAMPS_AUTH_CONFIG}):
+            cls.test_app = create_app(config_from_env=False, config={"TREE": cls.name})
+        cls.test_app.config["TESTING"] = True
+        cls.client = cls.test_app.test_client()
+        with cls.test_app.app_context():
+            user_db.create_all()
+            add_user(name="editor", password="abc", role=ROLE_EDITOR)
+            add_user(name="guest", password="abc", role=ROLE_GUEST)
+        cls.guest = cls._token("guest")
+        # an editor adds the center person; the guest only runs the report
+        cls.client.post(
+            "/api/people/",
+            json={
+                "_class": "Person",
+                "gramps_id": "I0001",
+                "primary_name": {"_class": "Name", "first_name": "A"},
+            },
+            headers=cls._token("editor"),
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dbman.remove_database(cls.name)
+
+    @classmethod
+    def _token(cls, user):
+        rv = cls.client.post("/api/token/", json={"username": user, "password": "abc"})
+        return {"Authorization": f"Bearer {rv.json['access_token']}"}
+
+    @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
+    def test_note_cannot_inject_graph_statements(self):
+        """A backslash-quote note stays inside the label, injecting nothing."""
+        # the note element ends with backslash+quote; without the fix the
+        # naive escaping turns it into \\" which closes the label string
+        note = "['x" + chr(92) + '"; ZZNOTE [shape=box]; //' + "']"
+        options = {"off": "dot", "note": note, "pid": "I0001"}
+        rv = self.client.get(
+            f"{TEST_URL}rel_graph/file",
+            query_string={"options": json.dumps(options)},
+            headers=self.guest,
+        )
+        self.assertEqual(rv.status_code, 200)
+        # let dot itself decide what is a node: an injected statement would
+        # appear as a real node, an escaped one stays label text
+        plain = subprocess.run(["dot", "-Tplain"], input=rv.data, capture_output=True)
+        nodes = [
+            line.split()[1]
+            for line in plain.stdout.decode("utf-8", "replace").splitlines()
+            if line.startswith("node ")
+        ]
+        self.assertNotIn("ZZNOTE", nodes)
