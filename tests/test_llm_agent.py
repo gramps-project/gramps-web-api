@@ -52,6 +52,7 @@ def test_openai_compatible_model_uses_base_url(monkeypatch, model_name):
     [
         ("gpt-6-luna", None),
         ("openai:gpt-6-luna", None),
+        ("openai-responses:gpt-6-luna", None),
         ("gpt-6-luna", "https://api.openai.com/v1"),
         ("gpt-6-luna", "https://eu.api.openai.com/v1"),
     ],
@@ -73,6 +74,17 @@ def test_openai_base_url_variable_uses_chat_completions(monkeypatch, model_name)
     monkeypatch.setenv("OPENAI_BASE_URL", "http://ollama:11434/v1/")
     agent = create_agent(model_name)
     assert isinstance(agent.model, OpenAIChatModel)
+
+
+def test_openai_responses_prefix_keeps_base_url_variable(monkeypatch):
+    """The prefix selects the Responses API for a compatible server, too."""
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://ollama:11434/v1/")
+    agent = create_agent("openai-responses:gpt-oss:20b")
+    assert isinstance(agent.model, OpenAIResponsesModel)
+    assert agent.model.model_name == "gpt-oss:20b"
+    assert agent.model.base_url == "http://ollama:11434/v1/"
+    assert agent.model.settings == {"openai_store": False}
 
 
 def test_provider_prefixed_model(monkeypatch):

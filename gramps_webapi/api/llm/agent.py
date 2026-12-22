@@ -258,6 +258,13 @@ def _openai_model(
     provider = OpenAIProvider(base_url=base_url)
     if not httpx.URL(provider.base_url).host.endswith("api.openai.com"):
         return OpenAIChatModel(model_name, provider=provider)
+    return _openai_responses_model(model_name, provider)
+
+
+def _openai_responses_model(
+    model_name: str, provider: OpenAIProvider
+) -> OpenAIResponsesModel:
+    """Create a model for the Responses API that does not store the responses."""
     return OpenAIResponsesModel(
         model_name,
         provider=provider,
@@ -307,6 +314,11 @@ def create_agent(
         )
     elif model_name.startswith("openai:"):
         model = _openai_model(model_name.removeprefix("openai:"), base_url=None)
+    elif model_name.startswith("openai-responses:"):
+        # the prefix selects the Responses API for any server
+        model = _openai_responses_model(
+            model_name.removeprefix("openai-responses:"), OpenAIProvider()
+        )
     elif _has_provider_prefix(model_name):
         model = model_name
     else:
