@@ -25,7 +25,7 @@ from pydantic_ai.messages import ModelResponse, SystemPromptPart, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.mistral import MistralModel
 from pydantic_ai.models.ollama import OllamaModel
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 
 from gramps_webapi.api.llm import answer_with_agent
 from gramps_webapi.api.llm.agent import create_agent
@@ -45,6 +45,34 @@ def test_openai_compatible_model_uses_base_url(monkeypatch, model_name):
     assert isinstance(agent.model, OpenAIChatModel)
     assert agent.model.model_name == model_name
     assert agent.model.base_url == "http://ollama:11434/v1/"
+
+
+@pytest.mark.parametrize(
+    "model_name,base_url",
+    [
+        ("gpt-6-luna", None),
+        ("openai:gpt-6-luna", None),
+        ("gpt-6-luna", "https://api.openai.com/v1"),
+        ("gpt-6-luna", "https://eu.api.openai.com/v1"),
+    ],
+)
+def test_openai_uses_responses_api(monkeypatch, model_name, base_url):
+    """OpenAI's newer models only support tools with the Responses API."""
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    agent = create_agent(model_name, base_url=base_url)
+    assert isinstance(agent.model, OpenAIResponsesModel)
+    assert agent.model.model_name == "gpt-6-luna"
+    assert agent.model.settings == {"openai_store": False}
+
+
+@pytest.mark.parametrize("model_name", ["qwen2.5:7b", "openai:gpt-6-luna"])
+def test_openai_base_url_variable_uses_chat_completions(monkeypatch, model_name):
+    """OPENAI_BASE_URL can point to a server without the Responses API."""
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://ollama:11434/v1/")
+    agent = create_agent(model_name)
+    assert isinstance(agent.model, OpenAIChatModel)
 
 
 def test_provider_prefixed_model(monkeypatch):

@@ -24,6 +24,7 @@ from __future__ import annotations
 import warnings
 from dataclasses import replace
 
+import httpx
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.capabilities import ProcessHistory
 from pydantic_ai.messages import (
@@ -34,7 +35,11 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.ollama import OllamaModel
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import (
+    OpenAIChatModel,
+    OpenAIResponsesModel,
+    OpenAIResponsesModelSettings,
+)
 from pydantic_ai.providers import infer_provider_class
 from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -241,6 +246,26 @@ def _has_provider_prefix(model_name: str) -> bool:
     return True
 
 
+def _openai_model(
+    model_name: str, base_url: str | None
+) -> OpenAIChatModel | OpenAIResponsesModel:
+    """Create a model for OpenAI or a server with an OpenAI-compatible API.
+
+    OpenAI's newer models only support tools with reasoning in the Responses
+    API, which many compatible servers do not implement.
+    """
+    # without a base URL, the provider falls back to OPENAI_BASE_URL
+    provider = OpenAIProvider(base_url=base_url)
+    if not httpx.URL(provider.base_url).host.endswith("api.openai.com"):
+        return OpenAIChatModel(model_name, provider=provider)
+    return OpenAIResponsesModel(
+        model_name,
+        provider=provider,
+        # unlike chat completions, responses are stored by default
+        settings=OpenAIResponsesModelSettings(openai_store=False),
+    )
+
+
 def _user_person_instructions(ctx: RunContext[AgentDeps]) -> str:
     """Tell the model who in the tree the user is, if known."""
     return ctx.deps.user_person or ""
@@ -276,19 +301,17 @@ def create_agent(
     # If model name has a provider prefix (e.g., "mistral:model-name"),
     # let Pydantic AI handle provider detection automatically
     if model_name.startswith("ollama:") and base_url:
-        model: str | OpenAIChatModel = OllamaModel(
+        model: str | OpenAIChatModel | OpenAIResponsesModel = OllamaModel(
             model_name.removeprefix("ollama:"),
             provider=OllamaProvider(base_url=base_url),
         )
+    elif model_name.startswith("openai:"):
+        model = _openai_model(model_name.removeprefix("openai:"), base_url=None)
     elif _has_provider_prefix(model_name):
         model = model_name
     else:
         # Otherwise, use OpenAI-compatible provider with optional base_url
-        provider = OpenAIProvider(base_url=base_url)
-        model = OpenAIChatModel(
-            model_name,
-            provider=provider,
-        )
+        model = _openai_model(model_name, base_url)
 
     system_prompt = system_prompt_override or SYSTEM_PROMPT_TEMPLATE.format(
         search_strategy=SEARCH_STRATEGY_FULLTEXT
