@@ -40,6 +40,7 @@ from pydantic_ai.models.openai import (
     OpenAIResponsesModel,
     OpenAIResponsesModelSettings,
 )
+from pydantic_ai.profiles.openai import OpenAIModelProfile, openai_model_profile
 from pydantic_ai.providers import infer_provider_class
 from pydantic_ai.providers.ollama import OllamaProvider
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -265,9 +266,17 @@ def _openai_responses_model(
     model_name: str, provider: OpenAIProvider
 ) -> OpenAIResponsesModel:
     """Create a model for the Responses API that does not store the responses."""
+    profile = openai_model_profile(model_name)
+    if model_name.startswith("gpt-6"):
+        # Pydantic AI 1.x does not know that these are reasoning models. Without
+        # this, they lose their reasoning after each tool call.
+        profile = profile.update(
+            OpenAIModelProfile(openai_supports_encrypted_reasoning_content=True)
+        )
     return OpenAIResponsesModel(
         model_name,
         provider=provider,
+        profile=profile,
         # unlike chat completions, responses are stored by default
         settings=OpenAIResponsesModelSettings(openai_store=False),
     )
