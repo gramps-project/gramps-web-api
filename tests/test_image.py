@@ -77,6 +77,37 @@ def test_avif_grayscale_icc_profile_is_color_managed():
     assert color_space.strip() == "RGB"
 
 
+@pytest.mark.parametrize(
+    "mode,color", [("RGB", (128, 128, 128)), ("RGBA", (128, 128, 128, 100))]
+)
+def test_grayscale_icc_profile_is_dropped_from_rgb_image(mode, color):
+    """An RGB image that arrives with a grayscale ICC profile must not keep it.
+
+    Some scanning and photo software saves black-and-white photos as RGB JPEGs
+    with a grayscale profile. Embedded in an AVIF, that mismatch makes Chrome
+    refuse to open the thumbnail.
+    """
+    image = Image.new(mode, (10, 10), color=color)
+    image.info["icc_profile"] = GRAYSCALE_ICC_PROFILE
+
+    result = Image.open(save_image_buffer(image, fmt="AVIF"))
+    result.load()
+
+    assert result.mode == mode
+    assert result.info.get("icc_profile") is None
+
+
+def test_rgb_icc_profile_is_kept():
+    """A profile that matches the image's color space is passed through."""
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    image = Image.new("RGB", (10, 10), color=(128, 128, 128))
+    image.info["icc_profile"] = profile
+
+    result = Image.open(save_image_buffer(image, fmt="AVIF"))
+
+    assert result.info.get("icc_profile") == profile
+
+
 def make_malformed_icc_profile() -> bytes:
     """Corrupt the grayscale TRC tag's function type in an otherwise valid profile.
 
