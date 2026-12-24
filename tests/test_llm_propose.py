@@ -34,8 +34,10 @@ from gramps_webapi.api.llm import answer_with_agent
 from gramps_webapi.api.llm.agent import create_agent
 from gramps_webapi.api.llm.deps import AgentDeps, Proposal
 from gramps_webapi.api.llm.propose import (
+    ChangeList,
     ObjectData,
     propose_change,
+    propose_changes,
     propose_delete,
 )
 from gramps_webapi.api.tasks import apply_transactions
@@ -47,6 +49,7 @@ from tests import ExampleDbSQLite
 
 USER_ID = "test_user"
 DATA = TypeAdapter(ObjectData)
+CHANGES = TypeAdapter(ChangeList)
 
 
 @pytest.fixture(scope="module")
@@ -576,10 +579,10 @@ def _tools_and_prompt(**kwargs):
 def test_tools_only_when_allowed(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "key")
     tools, prompt = _tools_and_prompt()
-    assert not {"propose_change", "propose_delete"} & tools
+    assert not {"propose_change", "propose_delete", "propose_changes"} & tools
     assert "propose_change" not in prompt
     tools, prompt = _tools_and_prompt(allow_write_proposals=True)
-    assert {"propose_change", "propose_delete"} <= tools
+    assert {"propose_change", "propose_delete", "propose_changes"} <= tools
     assert "propose_change" in prompt
 
 
@@ -739,3 +742,114 @@ def test_no_effect(ctx, gramps_id, data):
     result = propose_change(ctx, gramps_id=gramps_id, data=_data(**data))
     assert result == "Nothing was proposed: this would not change anything."
     assert len(ctx.deps.proposal.changes) == 1
+
+
+def _changes(ctx, *changes):
+    return propose_changes(ctx, CHANGES.validate_python(list(changes)))
+
+
+def test_changes_person_and_family(ctx):
+    """Later changes of a list refer to records added earlier as '#n'."""
+    result = _changes(
+        ctx,
+        {"op": "change", "data": {"object_type": "person", "given_name": "Pierre"}},
+        {
+            "op": "change",
+            "data": {"object_type": "family", "father": "I0044", "children": ["#1"]},
+        },
+        {
+            "op": "change",
+            "gramps_id": "#1",
+            "data": {"object_type": "person", "nickname": "Pierrot"},
+        },
+    )
+    match = re.fullmatch(
+        r"Proposed \(not applied yet\):\n"
+        r"1\. add person (\S+)\n2\. add family (\S+)\n3\. change person (\S+)",
+        result,
+    )
+    assert match, result
+    child_id, family_id, changed_id = match.groups()
+    assert changed_id == child_id
+    proposal = ctx.deps.proposal
+    # one change for the list, a summary for each item, without placeholders
+    assert len(proposal.changes) == 1
+    assert proposal.summaries == [
+        'Add person: {"given_name": "Pierre"}',
+        f'Add family: {{"father": "I0044", "children": ["{child_id}"]}}',
+        f'Change person {child_id}: {{"nickname": "Pierrot"}}',
+    ]
+    (family,) = _items(proposal, "Family", "add")
+    assert family["new"]["gramps_id"] == family_id
+    people = {
+        item["new"]["gramps_id"]: item["new"]
+        for item in proposal.transaction
+        if item["_class"] == "Person"
+    }
+    assert family["handle"] in people[child_id]["parent_family_list"]
+    assert people[child_id]["primary_name"]["nick"] == "Pierrot"
+    # a later single change uses the new Gramps ID
+    result = propose_change(
+        ctx, gramps_id=child_id, data=_data(object_type="person", gender="male")
+    )
+    assert result.startswith("Proposed"), result
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        (
+            [
+                {"op": "change", "data": {"object_type": "note", "text": "Kept?"}},
+                {"op": "delete", "object_type": "family", "gramps_id": "F9999"},
+            ],
+            "Change 2: No family found with Gramps ID 'F9999'.",
+        ),
+        (
+            [
+                {"op": "change", "data": {"object_type": "family", "children": ["#2"]}},
+                {"op": "change", "data": {"object_type": "person", "surname": "Later"}},
+            ],
+            "Change 1: '#2' does not refer to a record added earlier",
+        ),
+        (
+            [
+                {"op": "change", "data": {"object_type": "note", "text": "A note"}},
+                {"op": "change", "data": {"object_type": "family", "children": ["#1"]}},
+            ],
+            "Change 2: '#1' does not refer to a person.",
+        ),
+        (
+            [
+                {"op": "change", "data": {"object_type": "note", "text": "A note"}},
+                {"op": "change", "data": {"object_type": "person"}},
+            ],
+            "Change 2: A new person needs a given name or surname.",
+        ),
+    ],
+)
+def test_changes_errors(ctx, changes, message):
+    """A list is proposed in full or not at all, and errors name the change."""
+    result = _changes(ctx, *changes)
+    assert result.startswith(f"Nothing was proposed: {message}"), result
+    assert not ctx.deps.proposal.changes
+    assert not ctx.deps.proposal.summaries
+
+
+def test_placeholder_outside_list(ctx):
+    """Placeholders only work within one list of changes."""
+    result = propose_change(
+        ctx, _data(object_type="family", father="I0044", children=["#1"])
+    )
+    assert result.startswith(
+        "Nothing was proposed: '#1' does not refer to a record added earlier"
+    ), result
+
+
+def test_changes_limits():
+    with pytest.raises(ValidationError):
+        CHANGES.validate_python([])
+    with pytest.raises(ValidationError):
+        CHANGES.validate_python(
+            [{"op": "change", "data": {"object_type": "note", "text": "x"}}] * 51
+        )

@@ -44,6 +44,7 @@ from .docs import DOCS_PROMPT, get_documentation
 from .propose import (
     WRITE_PROPOSALS_PROMPT,
     propose_change,
+    propose_changes,
     propose_delete,
 )
 from .tools import (
@@ -323,4 +324,5 @@ def create_agent(
         # attempts to get the format right
         agent.tool(retries=3)(propose_change)
         agent.tool(retries=3)(propose_delete)
+        agent.tool(retries=3)(propose_changes)
     return agent

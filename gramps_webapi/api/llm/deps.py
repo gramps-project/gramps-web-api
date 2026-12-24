@@ -21,6 +21,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from gramps.gen.db import DbTxn
 from gramps.gen.db.base import DbWriteBase
@@ -30,12 +31,17 @@ from ...types import TransactionJson
 # a change to the database, applied within a transaction
 Change = Callable[[DbWriteBase, DbTxn], None]
 
+# what a change does, as JSON, from which the change can be built again
+Recipe = dict[str, Any]
+
 
 @dataclass
 class Proposal:
     """Changes proposed by the agent, awaiting the user's approval."""
 
     changes: list[Change] = field(default_factory=list)
+    # the recipes of the changes, to keep the proposal between requests
+    recipes: list[Recipe] = field(default_factory=list)
     summaries: list[str] = field(default_factory=list)
     # dry run of all changes, replayed when the user approves them
     transaction: TransactionJson = field(default_factory=list)
