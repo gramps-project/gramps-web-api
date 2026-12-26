@@ -32,6 +32,11 @@ RUN python3 -c "import yclade; yclade.tree.download_yfull_tree()"
 
 EXPOSE 5000
 
+# Celery workers run from this image too, but do not listen on port 5000:
+# they count as healthy as long as the container runs
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=5s \
+    CMD grep -qa celery /proc/1/cmdline || wget -q --no-proxy -O /dev/null http://127.0.0.1:5000/ready || exit 1
+
 COPY docker-entrypoint.sh /
 ENTRYPOINT ["/docker-entrypoint.sh"]
 # --preload loads the app once before forking the workers, so they share its memory
