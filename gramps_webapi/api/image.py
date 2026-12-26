@@ -214,6 +214,10 @@ def save_image_buffer(image: ImageType, fmt="AVIF") -> BinaryIO:
             image = image.convert("RGB")
             # the profile (if any) belonged to the previous color space
             image.info.pop("icc_profile", None)
+    # Some software saves black-and-white photos as RGB with a grayscale profile.
+    # Bytes 16-19 of an ICC header are the color space the profile applies to.
+    if (image.info.get("icc_profile") or b"")[16:20] != b"RGB ":
+        image.info.pop("icc_profile", None)
     image.save(buffer, format=fmt)
     buffer.seek(0)
     return buffer
