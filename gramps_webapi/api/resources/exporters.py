@@ -103,8 +103,8 @@ class ExporterFileQueryArgs(Schema):
         validate=validate.Length(min=1),
         metadata={
             "description": "Values for `Env.NAME` references in the GOQL of "
-            "`person_rules`, `event_rules` and `note_rules`, as a JSON object, as "
-            "in the query endpoints' `env`: e.g. "
+            "`person_rules`, `event_rules`, `note_rules` and `place_rules`, as a "
+            "JSON object, as in the query endpoints' `env`: e.g. "
             '{"HOME_PERSON": "<handle>", "BOOKMARKS": ["<handle>", ...]}. '
             "Each value is a string, number, boolean, null, or a list of those. "
             "An `Env.NAME` with no value here is rejected, and so is an `env` "
@@ -222,6 +222,22 @@ class ExporterFileQueryArgs(Schema):
             '[{"name": str, "values": [...], "regex": bool}]}. '
             "Use the rule MatchesQuery for a GOQL expression. Cannot be combined "
             "with `person`."
+        },
+    )
+    place_rules = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Export only the places this filter matches, the places "
+            "enclosing them, and the notes, tags, citations, sources, repositories "
+            "and media they use: no people, families or events. A filter as JSON, "
+            "like the `rules` parameter of the list endpoints but without nested "
+            'filters: {"function": "and"|"or"|"one", "invert": bool, "rules": '
+            '[{"name": str, "values": [...], "regex": bool}]}. '
+            "Use the rule MatchesQuery for a GOQL expression, or AllPlaces for "
+            "all places. Applied after the filters in `sequence`. Cannot be "
+            "combined with `person`, `person_rules`, `event`, `event_rules` or "
+            "`reference`."
         },
     )
     private = fields.Boolean(
