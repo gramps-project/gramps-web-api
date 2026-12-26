@@ -39,7 +39,12 @@ from webargs import fields, validate
 from ...auth.const import PERM_EDIT_OBJ, PERM_VIEW_PRIVATE
 from ..auth import has_permissions
 from ..blueprint import api_blueprint
-from ..export import get_exporters, prepare_options, run_export
+from ..export import (
+    check_export_rules,
+    get_exporters,
+    prepare_options,
+    run_export,
+)
 from ..tasks import AsyncResult, export_db, make_task_response, run_task
 from ..util import (
     abort_with_message,
@@ -93,10 +98,35 @@ class ExporterFileQueryArgs(Schema):
             "description": "Year to treat as 'current' when evaluating whether someone may still be alive. Defaults to the actual current year."
         },
     )
+    env = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Values for `Env.NAME` references in the GOQL of "
+            "`person_rules`, `event_rules`, `note_rules` and `place_rules`, as a "
+            "JSON object, as in the query endpoints' `env`: e.g. "
+            '{"HOME_PERSON": "<handle>", "BOOKMARKS": ["<handle>", ...]}. '
+            "Each value is a string, number, boolean, null, or a list of those. "
+            "An `Env.NAME` with no value here is rejected, and so is an `env` "
+            "that no filter uses."
+        },
+    )
     event = fields.Str(
         load_default=None,
         metadata={
             "description": "Name of a custom event filter to apply during export."
+        },
+    )
+    event_rules = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Event filter to apply during export, as JSON, like the "
+            "`rules` parameter of the list endpoints but without nested filters: "
+            '{"function": "and"|"or"|"one", "invert": bool, "rules": '
+            '[{"name": str, "values": [...], "regex": bool}]}. '
+            "Use the rule MatchesQuery for a GOQL expression. Cannot be combined "
+            "with `event`."
         },
     )
     gramps_id = fields.Str(
@@ -164,10 +194,50 @@ class ExporterFileQueryArgs(Schema):
             "description": "Name of a custom note filter to apply during export."
         },
     )
+    note_rules = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Note filter to apply during export, as JSON, like the "
+            "`rules` parameter of the list endpoints but without nested filters: "
+            '{"function": "and"|"or"|"one", "invert": bool, "rules": '
+            '[{"name": str, "values": [...], "regex": bool}]}. '
+            "Use the rule MatchesQuery for a GOQL expression. Cannot be combined "
+            "with `note`."
+        },
+    )
     person = fields.Str(
         load_default=None,
         metadata={
             "description": "Name of a built-in or custom person filter. Built-in values: Descendants, DescendantFamilies, Ancestors, CommonAncestor."
+        },
+    )
+    person_rules = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Person filter to apply during export, as JSON, like the "
+            "`rules` parameter of the list endpoints but without nested filters: "
+            '{"function": "and"|"or"|"one", "invert": bool, "rules": '
+            '[{"name": str, "values": [...], "regex": bool}]}. '
+            "Use the rule MatchesQuery for a GOQL expression. Cannot be combined "
+            "with `person`."
+        },
+    )
+    place_rules = fields.Str(
+        load_default=None,
+        validate=validate.Length(min=1),
+        metadata={
+            "description": "Export only the places this filter matches, the places "
+            "enclosing them, and the notes, tags, citations, sources, repositories "
+            "and media they use: no people, families or events. A filter as JSON, "
+            "like the `rules` parameter of the list endpoints but without nested "
+            'filters: {"function": "and"|"or"|"one", "invert": bool, "rules": '
+            '[{"name": str, "values": [...], "regex": bool}]}. '
+            "Use the rule MatchesQuery for a GOQL expression, or AllPlaces for "
+            "all places. Applied after the filters in `sequence`. Cannot be "
+            "combined with `person`, `person_rules`, `event`, `event_rules` or "
+            "`reference`."
         },
     )
     private = fields.Boolean(
@@ -217,6 +287,8 @@ class ExporterFileResource(ProtectedResource, GrampsJSONEncoder):
         exporters = get_exporters(extension)
         if not exporters:
             abort(404)
+        # the job can't return a 400 or 422, so check filters before queuing it
+        check_export_rules(args)
         tree = get_tree_from_jwt()
         user_id = get_jwt_identity()
         # remove JWT from args

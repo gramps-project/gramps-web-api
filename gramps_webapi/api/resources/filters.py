@@ -26,7 +26,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 from typing import Any, NoReturn
 
@@ -278,10 +278,13 @@ class MatchesQuery(GoqlRule):
         "Matches objects for which the given Gramps Object Query Language "
         "(GOQL) expression is true"
     )
+    # values for the expression's `Env.NAME`s, set by `build_filter` for a
+    # filter sent with them (an export's `env`)
+    env: Mapping[str, Any] | None = None
 
     def get_where(self) -> Any:
         # raises QueryLangError (a ValueError) for invalid expressions
-        return compile_expr_for_spec(self.spec, self.list[0])
+        return compile_expr_for_spec(self.spec, self.list[0], env=self.env)
 
 
 def _matches_query_rule(spec: ObjectTypeSpec, objects: str) -> type[Rule]:
@@ -561,7 +564,10 @@ def get_custom_filters(
 
 
 def _validate_rule_parms(
-    rule_parms: dict[str, Any], namespace: str, path: RequestPath = ()
+    rule_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = (),
+    env: Mapping[str, Any] | None = None,
 ) -> tuple[type[Rule], list[str]]:
     """Return the rule class and its values as strings, aborting on invalid input.
 
@@ -592,26 +598,42 @@ def _validate_rule_parms(
                 422, f"Rule {name} values must be strings, numbers or booleans"
             )
     str_values = str_values[: len(rule_class.labels)]
-    if issubclass(rule_class, MatchesQuery) and str_values:
+    if issubclass(rule_class, MatchesQuery):
+        if not str_values:
+            abort_with_message(
+                422,
+                f"Invalid {name} expression",
+                error_type="invalid_query",
+                extra={
+                    "messages": _nest_messages(
+                        path + ("values",), ["A GOQL expression is required."]
+                    )
+                },
+            )
         try:
-            compile_expr_for_spec(rule_class.spec, str_values[0])
+            compile_expr_for_spec(rule_class.spec, str_values[0], env=env)
         except _GOQL_ERRORS as error:
             _abort_rule_error(f"Invalid {name} expression", path + ("values", 0), error)
     return rule_class, str_values
 
 
 def _validate_filter_parms(
-    filter_parms: dict[str, Any], namespace: str, path: RequestPath, depth: int = 0
+    filter_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath,
+    depth: int = 0,
+    env: Mapping[str, Any] | None = None,
 ) -> None:
     """Validate a (possibly nested) filter spec, found at `path` in the
-    request, before evaluating it.
+    request, before evaluating it, with `env` supplying the `Env.NAME`
+    values of its GOQL expressions.
     """
     if depth >= MAX_FILTER_DEPTH:
         abort_with_message(400, "Filter nesting depth exceeded")
     for index, item in enumerate(filter_parms["rules"]):
         item_path = path + ("rules", index)
         if "name" in item:
-            _validate_rule_parms(item, namespace, item_path)
+            _validate_rule_parms(item, namespace, item_path, env)
             continue
         sub_namespace = item.get("namespace", namespace)
         if (
@@ -621,15 +643,22 @@ def _validate_filter_parms(
             abort_with_message(
                 400, f"Unsupported namespace bridge: {namespace} → {sub_namespace}"
             )
-        _validate_filter_parms(item, sub_namespace, item_path, depth + 1)
+        _validate_filter_parms(item, sub_namespace, item_path, depth + 1, env)
 
 
 def _build_rule_instance(
-    rule_parms: dict[str, Any], namespace: str, path: RequestPath = ()
+    rule_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = (),
+    env: Mapping[str, Any] | None = None,
 ) -> Rule:
-    """Instantiate a single rule from its parameter dict, found at `path`."""
-    rule_class, values = _validate_rule_parms(rule_parms, namespace, path)
-    return rule_class(values, use_regex=rule_parms.get("regex", False))
+    """Instantiate a single rule from its parameter dict, found at `path`,
+    giving a GOQL rule the `Env.NAME` values in `env`."""
+    rule_class, values = _validate_rule_parms(rule_parms, namespace, path, env)
+    rule = rule_class(values, use_regex=rule_parms.get("regex", False))
+    if env is not None and isinstance(rule, MatchesQuery):
+        rule.env = env
+    return rule
 
 
 def _apply_filter_parms(
@@ -716,8 +745,57 @@ def _apply_filter_parms(
     return [h for h in handles if h in combined]
 
 
-def build_filter(filter_parms: dict[str, Any], namespace: str) -> GenericFilter:
-    """Build a flat GenericFilter for named custom filter persistence."""
+def load_filter_parms(
+    rules: str,
+    namespace: str,
+    path: RequestPath,
+    flat: bool = False,
+    env: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Parse and validate a filter sent as JSON, found at `path` in the
+    request, aborting with 400 or 422 if it is invalid. `env` supplies the
+    `Env.NAME` values of its GOQL expressions.
+
+    With `flat`, nested filters are refused, for callers that turn the
+    filter into a Gramps `GenericFilter` with `build_filter`.
+    """
+    try:
+        filter_parms = FilterSchema().load(json.loads(rules))
+    except json.JSONDecodeError:
+        abort_with_message(400, "Error decoding JSON")
+    except ValidationError as error:
+        abort_with_message(
+            422,
+            "Filter does not adhere to schema",
+            extra={"messages": _nest_messages(path, error.messages)},
+        )
+    if flat:
+        for index, item in enumerate(filter_parms["rules"]):
+            if "name" not in item:
+                abort_with_message(
+                    422,
+                    "Nested filters are not supported here",
+                    extra={
+                        "messages": _nest_messages(
+                            path + ("rules", index),
+                            ["Use a list of rules, without nested filters."],
+                        )
+                    },
+                )
+    _validate_filter_parms(filter_parms, namespace, path, env=env)
+    return filter_parms
+
+
+def build_filter(
+    filter_parms: dict[str, Any],
+    namespace: str,
+    path: RequestPath = ("json",),
+    env: Mapping[str, Any] | None = None,
+) -> GenericFilter:
+    """Build a flat GenericFilter from a filter spec found at `path` in the
+    request: a named custom filter to save, or a filter for an export, whose
+    GOQL rules get the `Env.NAME` values in `env`.
+    """
     filter_object = filters.GenericFilterFactory(namespace)()
     if "name" in filter_parms:
         filter_object.set_name(filter_parms["name"])
@@ -729,9 +807,29 @@ def build_filter(filter_parms: dict[str, Any], namespace: str) -> GenericFilter:
         filter_object.set_invert(filter_parms["invert"])
     for index, rule_parms in enumerate(filter_parms["rules"]):
         filter_object.add_rule(
-            _build_rule_instance(rule_parms, namespace, ("json", "rules", index))
+            _build_rule_instance(rule_parms, namespace, path + ("rules", index), env)
         )
     return filter_object
+
+
+def abort_on_rule_errors(
+    generic_filter: GenericFilter, message: str, path: RequestPath
+) -> GenericFilter:
+    """Return `generic_filter`, changed to abort with the same 422 as the list
+    endpoints when one of its rules can't be evaluated, for a filter that runs
+    outside `apply_filter`, such as an export's. Some mistakes, like a rule
+    given fewer values than it needs, only show when the filter runs.
+    """
+    apply = generic_filter.apply
+
+    def checked_apply(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return apply(*args, **kwargs)
+        except _RULE_VALUE_ERRORS as exc:
+            _abort_rule_error(message, path, exc)
+
+    generic_filter.apply = checked_apply
+    return generic_filter
 
 
 def apply_filter(
@@ -763,17 +861,7 @@ def apply_filter(
         abort(404)
 
     rules_path: RequestPath = ("query", f"{param_prefix}rules")
-    try:
-        filter_parms = FilterSchema().load(json.loads(args["rules"]))
-    except json.JSONDecodeError:
-        abort_with_message(400, "Error decoding JSON")
-    except ValidationError as error:
-        abort_with_message(
-            422,
-            "Filter does not adhere to schema",
-            extra={"messages": _nest_messages(rules_path, error.messages)},
-        )
-    _validate_filter_parms(filter_parms, namespace, rules_path)
+    filter_parms = load_filter_parms(args["rules"], namespace, rules_path)
 
     if handles is None:
         query_method = db_handle.method("get_%s_handles", namespace)
