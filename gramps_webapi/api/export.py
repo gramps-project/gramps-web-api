@@ -47,6 +47,7 @@ from gramps.gen.user import User
 from werkzeug.exceptions import HTTPException
 
 from ..const import DISABLED_EXPORTERS
+from .export_proxy import PlaceSelectionProxyDb, limit_bookmarks
 from .resources.filters import abort_on_rule_errors, build_filter, load_filter_parms
 from .resources.object_query import RecordingEnv
 from .resources.util import truncate_import_report
@@ -80,7 +81,11 @@ EXPORT_RULES = {
     "person": ("Person", "pfilter"),
     "event": ("Event", "efilter"),
     "note": ("Note", "nfilter"),
+    "place": ("Place", "place_filter"),
 }
+
+# What selects or keeps people and events, which place_rules leaves out
+_NOT_WITH_PLACE_RULES = ("person", "person_rules", "event", "event_rules", "reference")
 
 # mimetypes.init()
 
@@ -106,6 +111,7 @@ class ExportOptions:
         self.pfilter = None
         self.efilter = None
         self.nfilter = None
+        self.place_filter = None
         self.compression = 1
         # Referenced by the csv export plugin
         self.include_individuals = 1
@@ -181,7 +187,11 @@ class ExportOptions:
         self.proxy_dbase.clear()
         for proxy_name in self.proxy_order.split(","):
             dbase = self.apply_proxy(proxy_name, dbase)
-        return dbase
+        # not part of the proxy order: it decides which records there are, so
+        # a sequence that doesn't name it must not export everything
+        if self.place_filter is not None:
+            dbase = PlaceSelectionProxyDb(dbase, self.place_filter)
+        return limit_bookmarks(dbase)
 
     def apply_proxy(self, proxy_name, dbase):
         """Apply the named proxy to the database and return."""
@@ -295,12 +305,22 @@ def load_export_rules(
         loaded[name] = load_filter_parms(
             rules, namespace, ("query", f"{name}_rules"), flat=True, env=env
         )
+    if "place" in loaded:
+        for name in _NOT_WITH_PLACE_RULES:
+            if args.get(name):
+                abort_with_message(
+                    422,
+                    f"place_rules cannot be combined with {name}",
+                    extra={
+                        "messages": {"query": {"place_rules": [f"Also given: {name}"]}}
+                    },
+                )
     if env and not env.used:
         # ignoring it would export more than the client asked for
         abort_with_message(
             422,
             "'env' is only used by Env.NAME references in person_rules, "
-            "event_rules or note_rules, but none uses it",
+            "event_rules, note_rules or place_rules, but none uses it",
             extra={"messages": {"query": {"env": ["Not used by any filter."]}}},
         )
     return loaded, env
