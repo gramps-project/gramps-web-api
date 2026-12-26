@@ -30,6 +30,11 @@ from gramps.gen.relationship import get_relationship_calculator
 
 from gramps_webapi.api.resources.util import get_one_relationship
 from gramps_webapi.future_gramps import apply_patches
+from gramps_webapi.future_gramps.relationship_path import (
+    FamilyLinkGraph,
+    find_connections,
+    label_path,
+)
 
 M, F = Person.MALE, Person.FEMALE
 
@@ -319,6 +324,80 @@ class TiedAncestorsTest(unittest.TestCase):
                 ("h2", "c2", ["k2"], set()),
             ],
         )
-        self._check(db, people_by_name, "k1", "k2", ("first cousin", 2, 2))
-        self._check(db, people_by_name, "k1", "c2", ("aunt", 2, 1))
+        self._check(db, people_by_name, "k1", "k2", ("half first cousin", 2, 2))
+        self._check(db, people_by_name, "k1", "c2", ("half-aunt", 2, 1))
         db.close()
+
+
+class HalfRelationshipTest(unittest.TestCase):
+    """Test relatives through half siblings, and through siblings that may be
+    half siblings but have a parent who is not recorded."""
+
+    def _check(self, families, expected):
+        """Check the most direct relationship, Gramps' own answer, and the
+        labels at the end of every path between two people."""
+        names = dict.fromkeys(
+            name
+            for father, mother, children in families
+            for name in (father, mother, *children)
+            if name
+        )
+        db, people = _build(
+            [(name, F if name.startswith("f_") else M) for name in names],
+            [
+                (father, mother, children, set())
+                for father, mother, children in families
+            ],
+        )
+        self.addCleanup(db.close)
+        graph = FamilyLinkGraph.from_db(db)
+        calc = get_relationship_calculator(reinit=True)
+        for (name1, name2), relationship in expected.items():
+            with self.subTest(name1=name1, name2=name2):
+                person1, person2 = people[name1], people[name2]
+                self.assertEqual(
+                    get_one_relationship(db, person1, person2, 6)[0], relationship
+                )
+                self.assertEqual(
+                    calc.get_one_relationship(db, person1, person2), relationship
+                )
+                paths = find_connections(graph, person1.handle, person2.handle)
+                self.assertTrue(paths)
+                self.assertEqual(
+                    {label_path(calc, db, graph, path)[-1] for path in paths},
+                    {relationship},
+                )
+
+    def test_half(self):
+        """The sons of a man and two wives, and their children."""
+        self._check(
+            [
+                ("john", "f_mary", ["richard"]),
+                ("john", "f_ann", ["thomas"]),
+                ("richard", "f_elizabeth", ["james"]),
+                ("thomas", "f_jane", ["f_emily"]),
+            ],
+            {
+                ("richard", "thomas"): "half-brother",
+                ("james", "thomas"): "half-uncle",
+                ("thomas", "james"): "half-nephew",
+                ("james", "f_emily"): "half first cousin",
+            },
+        )
+
+    def test_unknown_parent(self):
+        """The same with only one wife recorded: they may be full siblings."""
+        self._check(
+            [
+                ("john", "f_mary", ["richard"]),
+                ("john", None, ["thomas"]),
+                ("richard", "f_elizabeth", ["james"]),
+                ("thomas", "f_jane", ["f_emily"]),
+            ],
+            {
+                ("richard", "thomas"): "brother",
+                ("james", "thomas"): "uncle",
+                ("thomas", "james"): "nephew",
+                ("james", "f_emily"): "first cousin",
+            },
+        )

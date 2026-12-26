@@ -846,6 +846,18 @@ def _label(
         return calc.get_sibling_relationship_string(
             sib_type, gender_a, gender_b, in_law_a, in_law_b
         )
+    if calc.is_half_relation(rel_a, rel_b):
+        # As in resolve_half_relation, a path through one parent is only half
+        # if the siblings it goes through are known to be half siblings.
+        other = dist_a if LinkType.SIBLING in core_links else dist_a + 1
+        sib_type = calc.get_sibling_type(
+            db,
+            db.get_person_from_handle(core_people[dist_a - 1]),
+            db.get_person_from_handle(core_people[other]),
+        )
+        if sib_type not in (calc.HALF_SIB_MOTHER, calc.HALF_SIB_FATHER):
+            rel_a = rel_a[:-1] + calc.REL_FAM_BIRTH
+            rel_b = rel_b[:-1] + calc.REL_FAM_BIRTH
     return calc.get_single_relationship_string(
         dist_a,
         dist_b,

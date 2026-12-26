@@ -31,7 +31,7 @@ move into Gramps core unchanged.
 See https://gramps.discourse.group/t/proposal-process-for-upstreaming-web-api-improvements-into-gramps-core/9940
 """
 
-from . import alive, graph_escaping, raw_data_many, relationship
+from . import alive, graph_escaping, half_relationship, raw_data_many, relationship
 
 
 def apply_patches() -> None:
@@ -43,3 +43,5 @@ def apply_patches() -> None:
     # https://github.com/gramps-project/gramps/pull/2574
     raw_data_many.apply_patch()
     graph_escaping.apply_patch()
+    # https://github.com/gramps-project/gramps/pull/2659
+    half_relationship.apply_patch()
