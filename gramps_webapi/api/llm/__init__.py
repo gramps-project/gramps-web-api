@@ -233,7 +233,12 @@ def _text_only(messages: list[ModelMessage]) -> list[ModelMessage]:
             elif request_parts:
                 result.append(dataclasses.replace(msg, parts=request_parts))
         else:
-            response_parts = [p for p in msg.parts if isinstance(p, TextPart)]
+            # OpenAI rejects a text's ID without the reasoning it belongs to
+            response_parts = [
+                dataclasses.replace(p, id=None)
+                for p in msg.parts
+                if isinstance(p, TextPart)
+            ]
             if isinstance(last, ModelResponse):
                 result[-1] = dataclasses.replace(
                     msg, parts=[*last.parts, *response_parts]
