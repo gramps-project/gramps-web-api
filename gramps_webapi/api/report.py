@@ -446,6 +446,14 @@ def run_report(
                 # report - the client's problem, not a server fault
                 title, detail = exc.messages()
                 abort_with_message(422, detail or title)
+            except HandleError:
+                # skipping the reference would silently produce an incomplete
+                # report
+                abort_with_message(
+                    422,
+                    "The family tree contains a broken reference. "
+                    "Run check & repair.",
+                )
             if (
                 file_type == ".dot"
                 and not os.path.isfile(report_options["of"])

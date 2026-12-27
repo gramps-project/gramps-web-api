@@ -93,3 +93,29 @@ class TestRepair(unittest.TestCase):
         rv = self.client.get("/api/events/", headers=self.headers)
         assert rv.status_code == 200
         assert len(rv.json) == 0
+
+    def test_report_broken_reference(self):
+        """Test a report on a tree with a missing event, before and after repair."""
+        person = {
+            "_class": "Person",
+            "handle": "broken_person",
+            "event_ref_list": [{"_class": "EventRef", "ref": "missing_event"}],
+            "birth_ref_index": 0,
+        }
+        rv = self.client.post("/api/people/", json=person, headers=self.headers)
+        assert rv.status_code == 201
+        # the other tests expect a tree without people and events; the event
+        # only exists once repair has created a placeholder for it
+        self.addCleanup(
+            self.client.delete, "/api/events/missing_event", headers=self.headers
+        )
+        self.addCleanup(
+            self.client.delete, "/api/people/broken_person", headers=self.headers
+        )
+        rv = self.client.post("/api/reports/calendar/file", headers=self.headers)
+        assert rv.status_code == 422
+        assert "broken reference" in rv.json["error"]["message"]
+        rv = self.client.post("/api/trees/-/repair", headers=self.headers)
+        assert rv.status_code == 201
+        rv = self.client.post("/api/reports/calendar/file", headers=self.headers)
+        assert rv.status_code == 201
