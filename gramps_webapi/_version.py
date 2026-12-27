@@ -19,4 +19,4 @@
 
 """Version information."""
 
-__version__ = "3.27.3"
+__version__ = "3.27.4"
