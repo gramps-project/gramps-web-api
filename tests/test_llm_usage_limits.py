@@ -26,6 +26,7 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
+    ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
@@ -181,3 +182,13 @@ def test_text_only():
         ModelResponse(parts=[TextPart(content="Answer")]),
     ]
     assert _text_only(messages) == [messages[0], messages[3]]
+
+
+def test_text_only_without_ids():
+    """Text is sent without its ID, as the reasoning it belongs to is dropped."""
+    messages = [
+        ModelResponse(
+            parts=[ThinkingPart(content="", id="rs_1"), TextPart("Answer", id="msg_1")]
+        )
+    ]
+    assert _text_only(messages)[0].parts == [TextPart("Answer")]
