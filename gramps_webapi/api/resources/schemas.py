@@ -3061,6 +3061,17 @@ class ReportSchema(_Base):
     options_help = fields.Dict(
         metadata={"description": "Help information for all report options."},
     )
+    options_filter_names = fields.Dict(
+        keys=fields.Str(),
+        values=fields.List(fields.Str()),
+        metadata={
+            "description": (
+                "The names of the filters of each filter option, in the order of "
+                "its choices. The placeholder %s stands for the center person or "
+                "family. Present when the options help is included."
+            )
+        },
+    )
     report_modes = fields.List(
         fields.Int(),
         metadata={"description": "Supported report output modes."},

@@ -33,6 +33,7 @@ from unittest.mock import patch
 from gramps.cli.clidbman import CLIDbManager
 from gramps.gen.db.utils import open_database
 from gramps.gen.dbstate import DbState
+from gramps.gen.filters import GenericFilter
 
 from gramps_webapi.app import create_app
 from gramps_webapi.auth import add_user, user_db
@@ -130,6 +131,67 @@ class TestReportsReportId(unittest.TestCase):
     def test_get_report_id_without_help(self):
         """Test invalid parameters and values."""
         check_success(self, TEST_URL + "ancestor_report?include_help=0")
+
+    def _get_filter_names(self, report_id):
+        """Return the names of the filters of a report."""
+        rv = check_success(self, TEST_URL + report_id)
+        names = rv["options_filter_names"]
+        assert list(names) == ["filter"]
+        # one name per choice, in the same order
+        assert len(names["filter"]) == len(rv["options_help"]["filter"][2])
+        return names["filter"]
+
+    def test_filter_names_have_placeholder_for_person(self):
+        """Test that the names do not contain the default center person."""
+        assert self._get_filter_names("rel_graph")[:5] == [
+            "Entire Database",
+            "Descendants of %s",
+            "Descendant Families of %s",
+            "Ancestors of %s",
+            "People with common ancestor with %s",
+        ]
+
+    def test_filter_name_for_single_person(self):
+        """Test the filter that is named after the center person."""
+        assert self._get_filter_names("indiv_complete")[:3] == [
+            "%s",
+            "Entire Database",
+            "Descendants of %s",
+        ]
+
+    def test_filter_names_have_placeholder_for_family(self):
+        """Test that the names do not contain the default center family."""
+        assert self._get_filter_names("family_group")[:4] == [
+            "%s",
+            "Every family",
+            "Descendant Families of %s",
+            "Ancestor Families of %s",
+        ]
+
+    def test_filter_names_of_custom_filters(self):
+        """Test that custom filters keep their names."""
+        custom = GenericFilter()
+        custom.set_name("My filter")
+        with patch("gramps.gen.filters.CustomFilters") as custom_filters, patch(
+            "gramps_webapi.api.report.reload_custom_filters"
+        ):
+            custom_filters.get_filters.return_value = [custom]
+            assert self._get_filter_names("rel_graph")[5:] == ["My filter"]
+            assert self._get_filter_names("indiv_complete")[6:] == ["My filter"]
+
+    def test_filter_names_without_filters(self):
+        """Test a filter option of a tree without custom place filters."""
+        assert self._get_filter_names("place_report") == [""]
+
+    def test_filter_names_without_filter_option(self):
+        """Test a report without a filter option."""
+        rv = check_success(self, TEST_URL + "ancestor_report")
+        assert rv["options_filter_names"] == {}
+
+    def test_filter_names_without_help(self):
+        """Test that the filter names are left out together with the help."""
+        rv = check_success(self, TEST_URL + "rel_graph?include_help=0")
+        assert "options_filter_names" not in rv
 
 
 class TestReportsReportIdFile(unittest.TestCase):
