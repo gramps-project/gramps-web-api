@@ -135,19 +135,22 @@ class TestReportsReportId(unittest.TestCase):
 
     def test_get_report_id_option_types(self):
         """Test that the type of each option of the report is returned."""
-        rv = check_success(self, TEST_URL + "familylines_graph")
+        rv = check_success(self, TEST_URL + "ancestor_report")
         types = rv["options_types"]
         assert set(types) <= set(rv["options_dict"])
-        assert types["gidlist"] == "PersonListOption"
-        assert types["limitparents"] == "BooleanOption"
-        assert types["maxparents"] == "NumberOption"
-        rv = check_success(self, TEST_URL + "rel_graph")
-        assert rv["options_types"]["pid"] == "PersonOption"
-        assert rv["options_types"]["filter"] == "FilterOption"
+        assert types["pid"] == "PersonOption"
+        assert types["maxgen"] == "NumberOption"
+        assert types["pagebbg"] == "BooleanOption"
+
+    @unittest.skipIf(shutil.which("dot") is None, "Graphviz not installed")
+    def test_get_report_id_option_type_person_list(self):
+        """Test that a list of people is told apart from a text."""
+        rv = check_success(self, TEST_URL + "familylines_graph")
+        assert rv["options_types"]["gidlist"] == "PersonListOption"
 
     def test_get_report_id_without_help_has_no_types(self):
         """Test that the types are left out together with the help."""
-        rv = check_success(self, TEST_URL + "familylines_graph?include_help=0")
+        rv = check_success(self, TEST_URL + "ancestor_report?include_help=0")
         assert "options_types" not in rv
 
     def test_option_type_of_subclass(self):
