@@ -105,7 +105,8 @@ def _dump(value: Any) -> str | None:
         return None
     try:
         return object_to_string(value)
-    except TypeError:
+    # ValueError: Gramps' JSON encoder refuses NaN and infinity
+    except (TypeError, ValueError):
         return json.dumps(str(value))
 
 

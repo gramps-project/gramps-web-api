@@ -184,9 +184,16 @@ class TestRunTracked(TaskStateTestCase):
     def test_coalesced_dispatch_before_start_runs_body_once(self):
         task_id, _ = self._acquire(LOCK_SEARCH_INDEX_INCREMENTAL)
         self._acquire(LOCK_SEARCH_INDEX_INCREMENTAL)
-        body = MagicMock()
+        body = MagicMock(return_value=None)
         run_tracked(task_id, body)
         body.assert_called_once()
+
+    def test_result_that_is_not_valid_json_is_stored_as_text(self):
+        task_id, _ = self._acquire(LOCK_WRITE)
+        run_tracked(task_id, lambda: {"score": float("nan")})
+        row = self._row(task_id)
+        assert row.status == SUCCEEDED
+        assert json.loads(row.result) == "{'score': nan}"
 
 
 class TestReap(TaskStateTestCase):
