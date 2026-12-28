@@ -85,6 +85,18 @@ def _preserve_date_format():
         date_displayer.set_format(date_format)
 
 
+def get_option_type(option: Option) -> str:
+    """Return the name of the Gramps option class of a report option.
+
+    For an option class defined by an addon, this is the Gramps class it extends.
+    """
+    return next(
+        cls.__name__
+        for cls in type(option).__mro__
+        if cls.__module__.startswith("gramps.gen.plug.menu.")
+    )
+
+
 def get_report_profile(
     db_handle: DbReadBase,
     plugin_manager: BasePluginManager,
@@ -133,6 +145,7 @@ def get_report_profile(
                         del options_help["off"][2][options_help["off"][2].index(item)]
                         break
         result["options_help"] = options_help
+        result["options_types"] = report.options_types
     return result
 
 
@@ -180,6 +193,7 @@ class ModifiedCommandLineReport(CommandLineReport):
     def __init__(self, *args, **kwargs):
         """Initialize report."""
         self._name_dict = {}
+        self.options_types = {}
         self.include_options_help = kwargs.pop("include_options_help", True)
         super().__init__(*args, **kwargs)
 
@@ -209,6 +223,7 @@ class ModifiedCommandLineReport(CommandLineReport):
         for name in menu.get_all_option_names():
             option = menu.get_option_by_name(name)
             self.options_help[name] = ["", option.get_help()]
+            self.options_types[name] = get_option_type(option)
 
             if isinstance(option, PersonOption):
                 name_dict = self._get_name_dict()

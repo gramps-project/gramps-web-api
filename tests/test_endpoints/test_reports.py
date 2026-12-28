@@ -33,7 +33,9 @@ from unittest.mock import patch
 from gramps.cli.clidbman import CLIDbManager
 from gramps.gen.db.utils import open_database
 from gramps.gen.dbstate import DbState
+from gramps.gen.plug.menu import Option, PersonOption
 
+from gramps_webapi.api.report import get_option_type
 from gramps_webapi.app import create_app
 from gramps_webapi.auth import add_user, user_db
 from gramps_webapi.auth.const import ROLE_EDITOR, ROLE_GUEST
@@ -130,6 +132,32 @@ class TestReportsReportId(unittest.TestCase):
     def test_get_report_id_without_help(self):
         """Test invalid parameters and values."""
         check_success(self, TEST_URL + "ancestor_report?include_help=0")
+
+    def test_get_report_id_option_types(self):
+        """Test that the type of each option of the report is returned."""
+        rv = check_success(self, TEST_URL + "familylines_graph")
+        types = rv["options_types"]
+        assert set(types) <= set(rv["options_dict"])
+        assert types["gidlist"] == "PersonListOption"
+        assert types["limitparents"] == "BooleanOption"
+        assert types["maxparents"] == "NumberOption"
+        rv = check_success(self, TEST_URL + "rel_graph")
+        assert rv["options_types"]["pid"] == "PersonOption"
+        assert rv["options_types"]["filter"] == "FilterOption"
+
+    def test_get_report_id_without_help_has_no_types(self):
+        """Test that the types are left out together with the help."""
+        rv = check_success(self, TEST_URL + "familylines_graph?include_help=0")
+        assert "options_types" not in rv
+
+    def test_option_type_of_subclass(self):
+        """Test that an option defined by an addon has the type it extends."""
+
+        class AddonPersonOption(PersonOption):
+            """Option class outside of Gramps."""
+
+        assert get_option_type(AddonPersonOption("Person")) == "PersonOption"
+        assert get_option_type(Option("Unspecific", 0)) == "Option"
 
 
 class TestReportsReportIdFile(unittest.TestCase):
