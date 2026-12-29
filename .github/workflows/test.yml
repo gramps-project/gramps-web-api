@@ -91,5 +91,8 @@ jobs:
       - name: Test with pytest
         env:
           GRAMPSWEB_TEST_POSTGRES_URL: postgresql://gramps:gramps@postgres:5432/gramps
-        # the base image ships the SharedPostgreSQL addon
-        run: GRAMPSWEB_TEST_ADDONS_DIR=/root/gramps/gramps$GRAMPS_VERSION/plugins pytest -n auto --dist loadfile
+        # the base image ships the SharedPostgreSQL addon for each supported
+        # Gramps version; use the one for the installed version
+        run: |
+          GRAMPS_VERSION=$(python3 -c "from gramps.version import VERSION_TUPLE as v; print(v[0], v[1], sep=str())")
+          GRAMPSWEB_TEST_ADDONS_DIR=/root/gramps/gramps$GRAMPS_VERSION/plugins pytest -n auto --dist loadfile
