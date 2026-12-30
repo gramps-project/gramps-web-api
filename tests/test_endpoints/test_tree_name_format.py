@@ -230,9 +230,11 @@ class TestTreeNameFormat(unittest.TestCase):
     def test_invalid_stored_format_is_ignored(self):
         """A stored format that bypassed the validation is never compiled."""
         default = self._display_names()
-        with self.app.app_context():
-            set_tree_config(self.trees[0], {"name_format": "%f' + '%l"})
-        self.assertEqual(self._display_names(), default)
+        for value in ["%f' + '%l", 1, True, ["%f"], {"a": "%f"}]:
+            with self.subTest(value=value):
+                with self.app.app_context():
+                    set_tree_config(self.trees[0], {"name_format": value})
+                self.assertEqual(self._display_names(), default)
 
     def test_trees_are_independent(self):
         """Each tree uses its own format."""
