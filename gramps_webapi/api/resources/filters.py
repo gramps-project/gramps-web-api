@@ -28,7 +28,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Sequence
 
 import gramps.gen.filters as filters
 from flask import Response, abort
@@ -40,6 +40,7 @@ from gramps.gen.filters.rules import Rule
 from gramps.gen.lib.primaryobj import PrimaryObject
 from gramps.gen.proxy.proxybase import ProxyDbBase
 from gramps_object_query_language.evaluator import evaluate_where
+from gramps_object_query_language.functions import QueryFunction
 from gramps_object_query_language.query import (
     CITATION,
     EVENT,
@@ -77,9 +78,9 @@ from ...future_gramps.relationship_path import (
 from ...single_tree import is_single_tree
 from ...types import Handle
 from ..access import RestrictedDb
+from ..auth import require_permissions
 from ..blueprint import api_blueprint
 from ..util import abort_with_message, get_locale_for_language
-from ..auth import require_permissions
 from . import ProtectedResource
 from .emit import GrampsJSONEncoder
 from .filter_param_types import (
@@ -88,8 +89,9 @@ from .filter_param_types import (
     translate_param_type,
 )
 from .object_query import UnknownBackendError, detect_dialect, detect_treeid
+from .query_functions import query_functions
+from .schemas import CustomFilterSchema as CustomFilterResponseSchema
 from .schemas import (
-    CustomFilterSchema as CustomFilterResponseSchema,
     NamespaceFiltersSchema,
 )
 
@@ -278,10 +280,18 @@ class MatchesQuery(GoqlRule):
         "Matches objects for which the given Gramps Object Query Language "
         "(GOQL) expression is true"
     )
+    # set per filter run in prepare()
+    _functions: Sequence[QueryFunction] = ()
+
+    def prepare(self, db: Database, user) -> None:
+        # `ancestors(...)` and the like read through the same `db`, so a
+        # proxy decides who they can reach
+        self._functions = query_functions(db)
+        super().prepare(db, user)
 
     def get_where(self) -> Any:
         # raises QueryLangError (a ValueError) for invalid expressions
-        return compile_expr_for_spec(self.spec, self.list[0])
+        return compile_expr_for_spec(self.spec, self.list[0], functions=self._functions)
 
 
 def _matches_query_rule(spec: ObjectTypeSpec, objects: str) -> type[Rule]:
@@ -594,7 +604,10 @@ def _validate_rule_parms(
     str_values = str_values[: len(rule_class.labels)]
     if issubclass(rule_class, MatchesQuery) and str_values:
         try:
-            compile_expr_for_spec(rule_class.spec, str_values[0])
+            # functions are only checked here, not run: they answer []
+            compile_expr_for_spec(
+                rule_class.spec, str_values[0], functions=query_functions(None)
+            )
         except _GOQL_ERRORS as error:
             _abort_rule_error(f"Invalid {name} expression", path + ("values", 0), error)
     return rule_class, str_values
