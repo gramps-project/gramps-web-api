@@ -88,7 +88,7 @@ from ...future_gramps.relationship_path import (
 )
 from ...types import FilenameOrPath, Handle, TransactionJson
 from ..media import get_media_handler
-from ..name_format import format_name, format_person_name, get_name_displayer
+from ..name_format import format_name, format_person_name, get_tree_name_displayer
 from ..util import (
     ImportUser,
     UserTaskProgress,
@@ -237,18 +237,19 @@ def get_family_name_localized(
     if mother_handle:
         mother = get_person_by_handle(db_handle, mother_handle) or None
 
+    name_displayer = get_tree_name_displayer(db_handle, locale)
     if father and mother:
-        fname = format_person_name(father, name_format)
-        mname = format_person_name(mother, name_format)
+        fname = format_person_name(father, name_format, name_displayer)
+        mname = format_person_name(mother, name_format, name_displayer)
         # Use the provided locale for translation instead of server default
         return locale.translation.gettext("%(father)s and %(mother)s") % {
             "father": fname,
             "mother": mname,
         }
     if father:
-        return format_person_name(father, name_format)
+        return format_person_name(father, name_format, name_displayer)
     if mother:
-        return format_person_name(mother, name_format)
+        return format_person_name(mother, name_format, name_displayer)
     return locale.translation.gettext("unknown")
 
 
@@ -275,6 +276,7 @@ def get_participant_from_event_localized(
     Returns:
         A formatted string of participant name(s)
     """
+    name_displayer = get_tree_name_displayer(db_handle, locale)
     participant = ""
     ellipses = False
     result_list = list(
@@ -298,11 +300,14 @@ def get_participant_from_event_localized(
             if event_handle == event_ref.ref and event_ref.get_role().is_primary():
                 if participant:
                     if all_:
-                        participant += f", {format_person_name(person, name_format)}"
+                        name = format_person_name(person, name_format, name_displayer)
+                        participant += f", {name}"
                     else:
                         ellipses = True
                 else:
-                    participant = format_person_name(person, name_format)
+                    participant = format_person_name(
+                        person, name_format, name_displayer
+                    )
                 break
         if ellipses:
             break
@@ -858,7 +863,7 @@ def get_person_name_profile_for_object(
     name_format: str | None = None,
 ) -> dict[str, Any]:
     """Get the names-only person profile, which needs no database lookups."""
-    name_displayer = get_name_displayer(locale, db_handle.name_formats)
+    name_displayer = get_tree_name_displayer(db_handle, locale)
     return {
         "handle": person.handle,
         "gramps_id": person.gramps_id,

@@ -40,7 +40,12 @@ from ...const import GRAMPS_NAMESPACES
 from ...types import Handle
 from ..blueprint import api_blueprint
 from ..cache import get_db_last_change_timestamp, request_cache
-from ..name_format import format_person_name, validate_name_format
+from ..name_format import (
+    format_person_name,
+    get_tree_name_displayer,
+    load_tree_name_format,
+    validate_name_format,
+)
 from ..ratelimiter import limiter
 from ..util import (
     abort_with_message,
@@ -96,6 +101,7 @@ def _calendar_etag(
     locale: GrampsLocale,
     filter_definitions: list[dict],
     current_year: int,
+    tree_name_format: str | None = None,
 ) -> str:
     """Identify the feed without opening the tree database."""
     normalized = {key: value for key, value in args.items() if key != "token"}
@@ -121,6 +127,7 @@ def _calendar_etag(
             else None
         ),
         current_year,
+        tree_name_format,
     )
     return hashlib.sha256(json.dumps(dimensions, sort_keys=True).encode()).hexdigest()
 
@@ -394,6 +401,7 @@ def _collect_anniversaries(
                 )
             add_reference(family, event, components, participant)
 
+    name_displayer = get_tree_name_displayer(db_handle, locale)
     for person in people:
         participant = None
         for reference in person.get_event_ref_list():
@@ -412,7 +420,9 @@ def _collect_anniversaries(
                 if event.type == EventType.MARRIAGE or not is_living(person):
                     continue
             if participant is None:
-                participant = format_person_name(person, args.get("name_format"))
+                participant = format_person_name(
+                    person, args.get("name_format"), name_displayer
+                )
             add_reference(person, event, components, participant)
 
     event_handles = [
@@ -623,6 +633,8 @@ class AnniversariesIcsResource(Resource):
             locale,
             filter_definitions,
             current_year=current_year,
+            # the feed's token is not a JWT, so load the format for its tree here
+            tree_name_format=load_tree_name_format(tree_id),
         )
         cache_key = f"anniversaries_ics:{etag}"
         if timestamp is not None:

@@ -57,6 +57,8 @@ from ...const import TREE_CONFIG_MAX_BYTES
 from ...dbmanager import WebDbManager
 from ...single_tree import is_single_tree
 from ..auth import has_permissions, require_permissions
+from ..blueprint import api_blueprint
+from ..name_format import validate_name_format
 from ..tasks import (
     AsyncResult,
     check_repair_database,
@@ -64,7 +66,6 @@ from ..tasks import (
     run_task,
     upgrade_database_schema,
 )
-from ..blueprint import api_blueprint
 from ..util import (
     abort_with_message,
     get_tree_from_jwt,
@@ -372,6 +373,14 @@ class TreeConfigBodyArgs(Schema):
         """Accept any JSON object keys."""
 
         unknown = INCLUDE
+
+    name_format = fields.Str(
+        allow_none=True,
+        validate=validate_name_format,
+        metadata={
+            "description": "Gramps name format string (e.g. '%m %f %y') used as the tree's default format for display names. If empty or null, the server's default is used."
+        },
+    )
 
     @validates_schema
     def validate_size(self, data, **kwargs):

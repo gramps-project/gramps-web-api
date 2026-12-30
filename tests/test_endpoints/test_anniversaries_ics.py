@@ -510,7 +510,7 @@ class TestAnniversariesIcs(unittest.TestCase):
             EventRoleType.FAMILY,
         )
 
-        db_handle = Mock()
+        db_handle = Mock(name_formats=[])
         db_handle.get_person_handles.return_value = list(people)
         db_handle.get_person_from_handle.side_effect = people.get
         db_handle.get_family_from_handle.side_effect = families.get

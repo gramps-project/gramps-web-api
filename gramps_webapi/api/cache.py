@@ -15,6 +15,7 @@ from gramps.gen.errors import HandleError
 from gramps_webapi.api.auth import has_permissions
 from gramps_webapi.api.faces import FACE_DETECTION_VERSION
 from gramps_webapi.api.image import PDF_RENDER_VERSION
+from gramps_webapi.api.name_format import load_tree_name_format
 from gramps_webapi.api.util import (
     get_db_handle,
     get_db_manager,
@@ -110,7 +111,17 @@ def make_cache_key_request(*args, **kwargs):
     if db_timestamp is None:
         raise ValueError("Database last change timestamp is None")
 
-    cache_key = tree_id + str(db_timestamp) + request.path + arg_hash + permission_hash
+    # stored in the user database, so changing it does not change the timestamp
+    name_format = load_tree_name_format(tree_id) or ""
+
+    cache_key = (
+        tree_id
+        + str(db_timestamp)
+        + request.path
+        + arg_hash
+        + permission_hash
+        + name_format
+    )
     # reused for the ETag by request_cache_decorator
     g.request_cache_key = cache_key
 

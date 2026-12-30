@@ -3490,6 +3490,13 @@ class TreeSchema(_Base):
 class TreeConfigSchema(_Base):
     """Per-tree configuration blob (free-form JSON object)."""
 
+    name_format = fields.Str(
+        allow_none=True,
+        metadata={
+            "description": "Gramps name format string used as the tree's default format for display names."
+        },
+    )
+
 
 class UserOIDCAccountSchema(_Base):
     """An OIDC account linked to a user."""

@@ -45,6 +45,7 @@ from gramps.gen.db.generic import DbGeneric
 from gramps.gen.lib import Media
 from gramps.gen.plug import BasePluginManager
 from gramps.gen.user import User, UserBase
+from marshmallow import ValidationError
 
 from ..auth import (
     add_user,
@@ -57,6 +58,7 @@ from ..auth.const import PERMISSIONS, ROLE_OWNER
 from ..const import GRAMPS_OBJECT_PLURAL, TREE_CONFIG_MAX_BYTES, VERSION
 from .export import ExportOptions
 from .media import MediaHandlerBase
+from .name_format import validate_name_format
 from .snapshot import consistent_read
 
 FORMAT_VERSION = 1
@@ -377,6 +379,14 @@ def _validate_tree_config(tree_json: Any) -> dict[str, Any]:
         raise BackupError(f"Invalid {TREE_NAME}")
     if len(json.dumps(config).encode("utf-8")) > TREE_CONFIG_MAX_BYTES:
         raise BackupError(f"The tree settings in {TREE_NAME} are too large")
+    name_format = config.get("name_format")
+    if name_format is not None:
+        if not isinstance(name_format, str):
+            raise BackupError(f"Invalid name format in {TREE_NAME}")
+        try:
+            validate_name_format(name_format)
+        except ValidationError as exc:
+            raise BackupError(f"Invalid name format in {TREE_NAME}") from exc
     return config
 
 

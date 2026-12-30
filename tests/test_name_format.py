@@ -31,7 +31,11 @@ from gramps.gen.lib import Name, Person, Surname
 from marshmallow import ValidationError
 
 from gramps_webapi.api import name_format as name_format_module
-from gramps_webapi.api.name_format import get_name_displayer, validate_name_format
+from gramps_webapi.api.name_format import (
+    format_name,
+    get_name_displayer,
+    validate_name_format,
+)
 from gramps_webapi.api.resources.util import get_person_name_profile_for_object
 from gramps_webapi.const import NAME_FORMAT_CACHE_MAX_SIZE, NAME_FORMAT_MAX_LENGTH
 
@@ -195,3 +199,17 @@ def test_name_displayers_are_shared_by_language_and_formats():
     # the tree's own formats are applied to its displayer only
     assert any(num == -1 for num, *_ in custom_displayer.get_name_format())
     assert not any(num == -1 for num, *_ in displayer.get_name_format())
+
+
+def test_tree_name_format_replaces_the_default_only():
+    """The tree's format is the default, and display_as is still respected."""
+    custom = [(-1, "Custom", "%f/%l", True)]
+    displayer = get_name_displayer(GRAMPS_LOCALE, custom, "%l-%f")
+    assert get_name_displayer(GRAMPS_LOCALE, custom, "%l-%f") is displayer
+    assert get_name_displayer(GRAMPS_LOCALE, custom) is not displayer
+    name = _name("John", "Doe")
+    assert format_name(name, name_displayer=displayer) == "Doe-John"
+    name.set_display_as(-1)
+    assert format_name(name, name_displayer=displayer) == "John/Doe"
+    # no literal characters for an empty name
+    assert format_name(Name(), name_displayer=displayer) == ""
