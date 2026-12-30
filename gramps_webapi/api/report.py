@@ -35,7 +35,11 @@ from gramps.gen.const import GRAMPS_LOCALE as glocale
 from gramps.gen.db.base import DbReadBase
 from gramps.gen.display.name import displayer as name_displayer
 from gramps.gen.errors import HandleError, ReportError
-from gramps.gen.filters import reload_custom_filters
+from gramps.gen.filters import (
+    DeferredFamilyFilter,
+    DeferredFilter,
+    reload_custom_filters,
+)
 from gramps.gen.plug import BasePluginManager
 from gramps.gen.plug.docgen import PaperStyle
 from gramps.gen.plug.menu import (
@@ -43,6 +47,7 @@ from gramps.gen.plug.menu import (
     DestinationOption,
     EnumeratedListOption,
     FamilyOption,
+    FilterOption,
     MediaOption,
     NoteOption,
     NumberOption,
@@ -83,6 +88,31 @@ def _preserve_date_format():
         yield
     finally:
         date_displayer.set_format(date_format)
+
+
+def get_filter_names(option: FilterOption) -> list[str]:
+    """Return the names of the filters of an option, in the order of its choices.
+
+    The choices contain the name of the default center person or family. Here,
+    it is replaced by the placeholder %s, since the filters are applied to the
+    person or family selected by the user.
+    """
+    # Gramps only has a getter for the currently selected filter
+    filters = getattr(option, "_FilterOption__filters")
+    if not filters:
+        return [description for _value, description in option.get_items()]
+    deferred_types = (DeferredFilter, DeferredFamilyFilter)
+    names = [
+        _(filt.name_pair[0]) if isinstance(filt, deferred_types) else filt.get_name()
+        for filt in filters
+    ]
+    center_names = {
+        filt.name_pair[1] for filt in filters if isinstance(filt, deferred_types)
+    }
+    if names[0] in center_names:
+        # the filter for only the center person or family
+        names[0] = "%s"
+    return names
 
 
 def get_report_profile(
@@ -133,6 +163,7 @@ def get_report_profile(
                         del options_help["off"][2][options_help["off"][2].index(item)]
                         break
         result["options_help"] = options_help
+        result["options_filter_names"] = report.options_filter_names
     return result
 
 
@@ -180,6 +211,7 @@ class ModifiedCommandLineReport(CommandLineReport):
     def __init__(self, *args, **kwargs):
         """Initialize report."""
         self._name_dict = {}
+        self.options_filter_names = {}
         self.include_options_help = kwargs.pop("include_options_help", True)
         super().__init__(*args, **kwargs)
 
@@ -209,6 +241,8 @@ class ModifiedCommandLineReport(CommandLineReport):
         for name in menu.get_all_option_names():
             option = menu.get_option_by_name(name)
             self.options_help[name] = ["", option.get_help()]
+            if isinstance(option, FilterOption):
+                self.options_filter_names[name] = get_filter_names(option)
 
             if isinstance(option, PersonOption):
                 name_dict = self._get_name_dict()
