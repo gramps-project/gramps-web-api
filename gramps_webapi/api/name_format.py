@@ -24,19 +24,23 @@ import threading
 from collections import OrderedDict
 from typing import Any, Optional, Sequence
 
+from flask import g, has_request_context
 from gramps.gen.config import config
 from gramps.gen.const import GRAMPS_LOCALE as glocale
+from gramps.gen.db.base import DbReadBase
 from gramps.gen.display.name import NameDisplay
 from gramps.gen.display.name import displayer as default_name_displayer
 from gramps.gen.lib import Name, Person, Surname
 from gramps.gen.utils.grampslocale import GrampsLocale
 from marshmallow import ValidationError
 
+from ..auth import get_tree_config_name_format
 from ..const import (
     NAME_FORMAT_CACHE_MAX_SIZE,
     NAME_FORMAT_MAX_LENGTH,
     NAME_FORMAT_REGEXP,
 )
+from .util import get_tree_from_jwt
 
 _NAME_FORMAT_PATTERN = re.compile(NAME_FORMAT_REGEXP)
 # Displayers differ only by language, tree name formats and default format,
@@ -62,10 +66,13 @@ def _disconnect_config_callbacks(name_displayer: NameDisplay) -> None:
 def get_name_displayer(
     locale: GrampsLocale = glocale,
     name_formats: Optional[Sequence[Sequence[Any]]] = None,
+    tree_name_format: Optional[str] = None,
 ) -> NameDisplay:
     """Return a shared NameDisplay for a locale and a tree's name formats.
 
     Without `name_formats`, the displayer has only the built-in formats.
+    `tree_name_format` is a format string that replaces the default format.
+    It does not apply to names that have their own `display_as` format.
     The result is shared between requests and threads: only format names
     with it, never change its settings.
     """
@@ -74,7 +81,13 @@ def get_name_displayer(
     )
     default_format = config.get("preferences.name-format")
     # key by language, not by locale object: locales are created per request
-    key = (locale.lang, tuple(locale.language), formats, default_format)
+    key = (
+        locale.lang,
+        tuple(locale.language),
+        formats,
+        default_format,
+        tree_name_format,
+    )
     with _NAME_DISPLAYERS_LOCK:
         name_displayer = _NAME_DISPLAYERS.get(key)
         if name_displayer is not None:
@@ -85,11 +98,52 @@ def get_name_displayer(
     if formats is not None:
         name_displayer.set_name_format(list(formats))
         name_displayer.set_default_format(default_format)
+    if tree_name_format:
+        # custom formats have negative numbers; take one the tree doesn't use
+        number = min([0, *(fmt[0] for fmt in formats or ())]) - 1
+        name_displayer.set_name_format([(number, "", tree_name_format, True)])
+        name_displayer.set_default_format(number)
     with _NAME_DISPLAYERS_LOCK:
         _NAME_DISPLAYERS[key] = name_displayer
         if len(_NAME_DISPLAYERS) > _NAME_DISPLAYER_CACHE_SIZE:
             _NAME_DISPLAYERS.popitem(last=False)
     return name_displayer
+
+
+def load_tree_name_format(tree: str) -> Optional[str]:
+    """Read the tree's name format and keep it for the rest of the request."""
+    name_format = get_tree_config_name_format(tree)
+    if name_format:
+        # Gramps compiles the format to code, so don't rely on the stored value
+        try:
+            validate_name_format(name_format)
+        except ValidationError:
+            name_format = None
+    g.tree_name_format = name_format
+    return name_format
+
+
+def _get_request_name_format() -> Optional[str]:
+    """Return the name format of the request's tree, reading it only once."""
+    if not has_request_context():
+        return None
+    if "tree_name_format" in g:
+        return g.tree_name_format
+    try:
+        tree = get_tree_from_jwt()
+    except RuntimeError:
+        # no verified token in this request
+        return None
+    return load_tree_name_format(tree) if tree else None
+
+
+def get_tree_name_displayer(
+    db_handle: DbReadBase, locale: GrampsLocale = glocale
+) -> NameDisplay:
+    """Return the shared NameDisplay for the tree of the current request."""
+    return get_name_displayer(
+        locale, db_handle.name_formats, _get_request_name_format()
+    )
 
 
 def _sample_name() -> Name:
@@ -147,10 +201,10 @@ def format_name(
     name_displayer: NameDisplay = default_name_displayer,
 ) -> str:
     """Format a name with a format string, or with the name's own display."""
+    # Gramps keeps literal characters such as "-" for an empty name
+    if not _has_text(name):
+        return ""
     if name_format:
-        # Gramps keeps literal characters such as "-" for an empty name
-        if not _has_text(name):
-            return ""
         return name_displayer.format_str(name, name_format)
     return name_displayer.display_name(name)
 
@@ -161,6 +215,4 @@ def format_person_name(
     name_displayer: NameDisplay = default_name_displayer,
 ) -> str:
     """Format a person's primary name, as `NameDisplay.display` does by default."""
-    if name_format:
-        return format_name(person.get_primary_name(), name_format, name_displayer)
-    return name_displayer.display(person)
+    return format_name(person.get_primary_name(), name_format, name_displayer)

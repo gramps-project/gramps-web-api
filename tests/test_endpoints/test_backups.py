@@ -478,6 +478,9 @@ class TestBackups(unittest.TestCase):
             "Unexpected file in the archive: ../evil": _modify(
                 self.archive, "../evil", b"x"
             ),
+            "Invalid name format in tree.json": _modify(
+                self.archive, "tree.json", b'{"config": {"name_format": "%z"}}'
+            ),
             "Invalid users.json": _modify(self.archive, "users.json", b'[{"name": 1}]'),
         }
         for message, archive in cases.items():

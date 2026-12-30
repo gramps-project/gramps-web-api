@@ -934,6 +934,17 @@ def get_tree_config(tree: str) -> dict:
     return tree_obj.config or {}
 
 
+def get_tree_config_name_format(tree: str) -> Optional[str]:
+    """Get the name format from the tree config, or None if it is not set."""
+    # needed by most requests, so don't load the whole config, which can be large
+    query = user_db.session.query(  # pylint: disable=no-member
+        Tree.config["name_format"]
+    )
+    name_format = query.filter(Tree.id == tree).scalar()
+    # configs stored before this key was validated can hold any JSON type
+    return name_format if isinstance(name_format, str) and name_format else None
+
+
 def set_tree_config(tree: str, config: dict) -> None:
     """Replace the tree config blob."""
     query = user_db.session.query(Tree)  # pylint: disable=no-member
