@@ -40,4 +40,6 @@ Multi-tree mode becomes the default and single-tree mode goes away
 
 Support for the `PostgreSQL` backend will be dropped in 4.0, because it is not compatible with multi-tree mode. Note that both the `SharedPostgreSQL` and `SQLite` backends will continue to be fully supported.
 
+A Celery task queue becomes mandatory in production: the server will refuse to start under Gunicorn if `CELERY_CONFIG` is not set. Running without Celery is already unsupported except for development, where it will remain possible with `python -m gramps_webapi run`.
+
 Configuration via the database is removed in 4.0, so that all configuration is in env vars or config files. The `config` table will be dropped, and the `config` API endpoints will return 404.

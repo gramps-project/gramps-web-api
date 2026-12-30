@@ -9,10 +9,12 @@ DEFAULTS = {
 # the test package points this default at a temporary file (see tests/__init__.py),
 # restore the production default so it doesn't mask a custom SEARCH_INDEX_DIR
 DEFAULTS["SEARCH_INDEX_DB_URI"] = ""
+# a task queue is required in production, but has no default
+DEFAULTS["CELERY_CONFIG"] = {"broker_url": "redis://localhost:6379/0"}
 
 
 def test_default_config_is_not_deprecated():
-    """A deployment that sets nothing must not be flagged."""
+    """A deployment that sets nothing but a task queue must not be flagged."""
     assert check_deprecations(DEFAULTS, environ={}) == []
 
 
@@ -103,6 +105,14 @@ def test_vector_embedding_model_flagged():
     deprecations = check_deprecations(config, environ={})
     assert [d["option"] for d in deprecations] == ["VECTOR_EMBEDDING_MODEL"]
     assert deprecations[0]["removed_in"] == "3.25.0"
+
+
+def test_missing_task_queue_flagged():
+    config = {**DEFAULTS, "CELERY_CONFIG": {}}
+    deprecations = check_deprecations(config, environ={})
+    assert [d["option"] for d in deprecations] == ["CELERY_CONFIG"]
+    assert deprecations[0]["replacement"] == ""
+    assert deprecations[0]["removed_in"] == "4.0.0"
 
 
 def test_postgresql_tree_backend_flagged():

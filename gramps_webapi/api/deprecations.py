@@ -158,6 +158,19 @@ def check_deprecations(
                 " tree using the `SharedPostgreSQL` or `SQLite` backend.",
             )
         )
+    # without a queue, tasks run inside the web request - see `run_task`
+    if not config["CELERY_CONFIG"]:
+        deprecations.append(
+            _deprecation(
+                "CELERY_CONFIG",
+                # the option itself stays, only leaving it empty is deprecated
+                "",
+                "Running without a Celery task queue is not supported in"
+                " production: long-running tasks block the server and can be"
+                " killed before they finish. Please set `CELERY_CONFIG` and run a"
+                " Celery worker.",
+            )
+        )
     for option in sorted(db_options):
         deprecations.append(
             _deprecation(
