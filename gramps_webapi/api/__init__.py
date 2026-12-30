@@ -49,6 +49,7 @@ from .resources.bookmarks import (
     BookmarksResource,
 )
 from .resources.chat import ChatResource
+from .resources.mcp import McpProposalResource, McpResource
 from .resources.citations import CitationResource, CitationsResource
 from .resources.config import ConfigResource, ConfigsResource
 from .resources.date_formats import DateFormatsResource
@@ -981,6 +982,15 @@ register_endpt(
 
 # Chat
 register_endpt(ChatResource, "/chat/", "chat", tags=["Chat"])
+
+# MCP
+register_endpt(McpResource, "/mcp", "mcp", tags=["MCP"])
+register_endpt(
+    McpProposalResource,
+    "/mcp/proposals/<string:proposal_id>",
+    "mcp_proposal",
+    tags=["MCP"],
+)
 
 # Config
 register_endpt(ConfigsResource, "/config/", "configs", tags=["Config"])

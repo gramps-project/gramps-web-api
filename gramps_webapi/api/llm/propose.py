@@ -32,11 +32,14 @@ kept, list items are added, and nothing the format cannot express is lost.
 from __future__ import annotations
 
 import json
+import re
+from contextvars import ContextVar
 from typing import Annotated, Any, Literal
 
 from gramps.gen.datehandler import parser
 from gramps.gen.db import DbTxn
 from gramps.gen.db.base import DbWriteBase
+from gramps.gen.errors import HandleError
 from gramps.gen.lib import (
     ChildRef,
     Citation,
@@ -57,9 +60,9 @@ from gramps.gen.lib import (
     StyledText,
 )
 from gramps.gen.lib.grampstype import GrampsType
-from gramps.gen.utils.place import conv_lat_lon
 from gramps.gen.utils.id import create_id
-from pydantic import BaseModel, ConfigDict, Field
+from gramps.gen.utils.place import conv_lat_lon
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic_ai import RunContext
 
 from ...types import TransactionJson
@@ -67,12 +70,12 @@ from ..dry_run import dry_run
 from ..resources.delete import delete_object_in_transaction
 from ..resources.util import add_object, update_object
 from ..util import get_logger
-from .deps import AgentDeps, Change
+from .deps import AgentDeps, Change, Recipe
 from .tools import log_tool_call
 
 WRITE_PROPOSALS_PROMPT = """
 
-You can propose changes to the database with the propose_change and propose_delete tools. Only propose changes when the user explicitly asks for a modification. Always look up the records involved before proposing a change, and if more than one record could be meant, ask the user which one instead of proposing anything. To cite a source, first add a citation (and the source, if it is not in the database), then reference the citation's Gramps ID. Likewise, if a place is not in the database, search for it and the places it lies in, add only the missing places, each enclosed by the next larger one, then reference the place's Gramps ID. To change a record, send only the fields that change. If any part of the request can't be expressed with the fields of the tools, propose nothing and tell the user what you can't do; they can make that change in the app themselves. Never put information into a field it doesn't belong in. Proposed changes are not applied: the user reviews and approves them in the app, so never claim that a change has been made. After proposing, describe the changes in plain language."""
+You can propose changes to the database with the propose_change, propose_delete and propose_changes tools. Use propose_changes for several related changes, e.g. a new person and the family they belong to: it proposes them together, or not at all. Only propose changes when the user explicitly asks for a modification. Always look up the records involved before proposing a change, and if more than one record could be meant, ask the user which one instead of proposing anything. To cite a source, first add a citation (and the source, if it is not in the database), then reference the citation's Gramps ID. Likewise, if a place is not in the database, search for it and the places it lies in, add only the missing places, each enclosed by the next larger one, then reference the place's Gramps ID. To change a record, send only the fields that change. If any part of the request can't be expressed with the fields of the tools, propose nothing and tell the user what you can't do; they can make that change in the app themselves. Never put information into a field it doesn't belong in. Proposed changes are not applied: the user reviews and approves them in the app, so never claim that a change has been made. After proposing, describe the changes in plain language."""
 
 DATE_HELP = (
     "date in English, e.g. '3 May 1850', 'about 1842', 'before 1900' or "
@@ -280,8 +283,35 @@ class ProposalError(ValueError):
     """A proposed change cannot be applied."""
 
 
+# a reference to the record added by an earlier change of the same list, e.g. #1
+PLACEHOLDER = re.compile(r"#(\d+)")
+
+# while a list of changes is applied: placeholder -> handle of the new record
+_placeholders: ContextVar[dict[str, str] | None] = ContextVar(
+    "placeholders", default=None
+)
+
+
+def _get_placeholder(db: DbWriteBase, class_name: str, placeholder: str) -> Any:
+    """Get the record added by an earlier change of the list, or fail."""
+    handle = (_placeholders.get() or {}).get(placeholder)
+    if handle is None:
+        raise ProposalError(
+            f"'{placeholder}' does not refer to a record added earlier in the "
+            "same list of changes."
+        )
+    try:
+        return db.method("get_%s_from_handle", class_name)(handle)
+    except HandleError as exc:
+        raise ProposalError(
+            f"'{placeholder}' does not refer to a {class_name.lower()}."
+        ) from exc
+
+
 def _get(db: DbWriteBase, class_name: str, gramps_id: str) -> Any:
-    """Get an object by its Gramps ID, or fail."""
+    """Get an object by its Gramps ID or a placeholder, or fail."""
+    if PLACEHOLDER.fullmatch(gramps_id):
+        return _get_placeholder(db, class_name, gramps_id)
     obj = db.method("get_%s_from_gramps_id", class_name)(gramps_id)
     if obj is None:
         raise ProposalError(
@@ -649,7 +679,10 @@ def _effect(transaction: TransactionJson) -> list[tuple]:
 
 
 def _propose(
-    ctx: RunContext[AgentDeps], tool: str, change: Change, summary: str
+    ctx: RunContext[AgentDeps],
+    tool: str,
+    recipe: Recipe,
+    summaries: list[str],
 ) -> TransactionJson | str:
     """Add a change to the proposal if all changes so far can be applied.
 
@@ -661,7 +694,7 @@ def _propose(
         return "Proposing changes is not enabled."
     if ctx.deps.progress_callback:
         ctx.deps.progress_callback(tool, "Preparing changes...")
-    changes = [*proposal.changes, change]
+    changes = [*proposal.changes, build_change(recipe)]
 
     def apply(db: DbWriteBase, trans: DbTxn) -> None:
         for each in changes:
@@ -678,29 +711,51 @@ def _propose(
     if _effect(transaction) == _effect(proposal.transaction):
         return "Nothing was proposed: this would not change anything."
     proposal.changes = changes
-    proposal.summaries.append(summary)
+    proposal.recipes = [*proposal.recipes, recipe]
+    proposal.summaries.extend(summaries)
     proposal.transaction = transaction
     return transaction
 
 
-def _describe(data: ObjectData) -> str:
+def _new_gramps_id(transaction: TransactionJson, handle: str) -> str:
+    """The Gramps ID a new object got in the dry run."""
+    return next(
+        item["new"]["gramps_id"] for item in transaction if item["handle"] == handle
+    )
+
+
+def _resolve(value: Any, gramps_ids: dict[str, str]) -> Any:
+    """Replace the placeholders in the data by the Gramps IDs they stand for."""
+    if isinstance(value, dict):
+        return {key: _resolve(item, gramps_ids) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolve(item, gramps_ids) for item in value]
+    if isinstance(value, str):
+        return gramps_ids.get(value, value)
+    return value
+
+
+def _describe(data: ObjectData, gramps_ids: dict[str, str] | None = None) -> str:
     """The given fields of the data, for the summary."""
     fields = data.model_dump(exclude_none=True, exclude={"object_type"})
-    return json.dumps(fields, ensure_ascii=False)
+    return json.dumps(_resolve(fields, gramps_ids or {}), ensure_ascii=False)
 
 
-def _add(ctx: RunContext[AgentDeps], data: ObjectData) -> str:
-    """Propose adding a new object."""
+def _check_add(data: ObjectData) -> None:
+    """Fail if the data cannot describe a new object."""
     if isinstance(data, EventData):
-        return (
-            "Nothing was proposed: add events through the person or family "
-            "they belong to."
-        )
-    try:
-        _check_required(data)
-    except ProposalError as exc:
-        return f"Nothing was proposed: {exc}"
-    handle = create_id()
+        raise ProposalError("add events through the person or family they belong to.")
+    _check_required(data)
+
+
+def _check_update(data: ObjectData) -> None:
+    """Fail if the data changes nothing."""
+    if not data.model_dump(exclude_none=True, exclude={"object_type"}):
+        raise ProposalError("no field to change was given.")
+
+
+def _add_change(data: ObjectData, handle: str) -> Change:
+    """The change that adds a new object with the given handle."""
 
     def change(db: DbWriteBase, trans: DbTxn) -> None:
         if isinstance(data, PlaceData):
@@ -711,21 +766,11 @@ def _add(ctx: RunContext[AgentDeps], data: ObjectData) -> str:
         _apply(db, trans, obj, data)
         add_object(db, obj, trans)
 
-    result = _propose(
-        ctx, "propose_change", change, f"Add {data.object_type}: {_describe(data)}"
-    )
-    if isinstance(result, str):
-        return result
-    gramps_id = next(
-        item["new"]["gramps_id"] for item in result if item["handle"] == handle
-    )
-    return f"Proposed (not applied yet): add {data.object_type} {gramps_id}."
+    return change
 
 
-def _update(ctx: RunContext[AgentDeps], data: ObjectData, gramps_id: str) -> str:
-    """Propose changing an existing object."""
-    if not data.model_dump(exclude_none=True, exclude={"object_type"}):
-        return "Nothing was proposed: no field to change was given."
+def _update_change(data: ObjectData, gramps_id: str) -> Change:
+    """The change that changes an existing object."""
     class_name = data.object_type.capitalize()
 
     def change(db: DbWriteBase, trans: DbTxn) -> None:
@@ -733,8 +778,87 @@ def _update(ctx: RunContext[AgentDeps], data: ObjectData, gramps_id: str) -> str
         _apply(db, trans, obj, data)
         update_object(db, obj, trans)
 
+    return change
+
+
+def _delete_change(object_type: str, gramps_id: str) -> Change:
+    """The change that deletes an object."""
+    class_name = object_type.capitalize()
+
+    def change(db: DbWriteBase, trans: DbTxn) -> None:
+        obj = _get(db, class_name, gramps_id)
+        delete_object_in_transaction(db, obj.handle, class_name, trans)
+
+    return change
+
+
+_OBJECT_DATA: TypeAdapter[ObjectData] = TypeAdapter(ObjectData)
+
+
+def _dump(data: ObjectData) -> dict[str, Any]:
+    """The given fields of the data, to be stored in a recipe."""
+    return data.model_dump(mode="json", exclude_none=True)
+
+
+def build_change(recipe: Recipe) -> Change:
+    """The change a recipe describes.
+
+    Recipes can be stored, so a proposal can be rebuilt in a later request.
+    The data is validated again, and new objects keep their handles.
+    """
+    op = recipe["op"]
+    if op == "list":
+        return _list_change(
+            [(build_change(item), item.get("handle", "")) for item in recipe["items"]]
+        )
+    if op == "delete":
+        return _delete_change(recipe["object_type"], recipe["gramps_id"])
+    data = _OBJECT_DATA.validate_python(recipe["data"])
+    if op == "add":
+        return _add_change(data, recipe["handle"])
+    return _update_change(data, recipe["gramps_id"])
+
+
+def _add_recipe(data: ObjectData) -> Recipe:
+    """The recipe of adding a new object, with a new handle."""
+    return {"op": "add", "data": _dump(data), "handle": create_id()}
+
+
+def _update_recipe(data: ObjectData, gramps_id: str) -> Recipe:
+    return {"op": "update", "data": _dump(data), "gramps_id": gramps_id}
+
+
+def _delete_recipe(object_type: str, gramps_id: str) -> Recipe:
+    return {"op": "delete", "object_type": object_type, "gramps_id": gramps_id}
+
+
+def _add(ctx: RunContext[AgentDeps], data: ObjectData) -> str:
+    """Propose adding a new object."""
+    try:
+        _check_add(data)
+    except ProposalError as exc:
+        return f"Nothing was proposed: {exc}"
+    recipe = _add_recipe(data)
+    result = _propose(
+        ctx,
+        "propose_change",
+        recipe,
+        [f"Add {data.object_type}: {_describe(data)}"],
+    )
+    if isinstance(result, str):
+        return result
+    gramps_id = _new_gramps_id(result, recipe["handle"])
+    return f"Proposed (not applied yet): add {data.object_type} {gramps_id}."
+
+
+def _update(ctx: RunContext[AgentDeps], data: ObjectData, gramps_id: str) -> str:
+    """Propose changing an existing object."""
+    try:
+        _check_update(data)
+    except ProposalError as exc:
+        return f"Nothing was proposed: {exc}"
     summary = f"Change {data.object_type} {gramps_id}: {_describe(data)}"
-    result = _propose(ctx, "propose_change", change, summary)
+    result = _propose(ctx, "propose_change", _update_recipe(data, gramps_id), [summary])
     if isinstance(result, str):
         return result
     return f"Proposed (not applied yet): change {data.object_type} {gramps_id}."
@@ -771,12 +895,13 @@ def propose_change(
     return _add(ctx, data)
 
 
+ObjectType = Literal["person", "family", "event", "place", "source", "citation", "note"]
+
+
 @log_tool_call
 def propose_delete(
     ctx: RunContext[AgentDeps],
-    object_type: Literal[
-        "person", "family", "event", "place", "source", "citation", "note"
-    ],
+    object_type: ObjectType,
     gramps_id: str,
 ) -> str:
     """Propose deleting a person, family, event, place, source, citation or note.
@@ -792,14 +917,141 @@ def propose_delete(
     Returns:
         What was proposed, or why nothing was proposed.
     """
-    class_name = object_type.capitalize()
-
-    def change(db: DbWriteBase, trans: DbTxn) -> None:
-        obj = _get(db, class_name, gramps_id)
-        delete_object_in_transaction(db, obj.handle, class_name, trans)
-
     summary = f"Delete {object_type} {gramps_id}"
-    result = _propose(ctx, "propose_delete", change, summary)
+    result = _propose(
+        ctx, "propose_delete", _delete_recipe(object_type, gramps_id), [summary]
+    )
     if isinstance(result, str):
         return result
     return f"Proposed (not applied yet): delete {object_type} {gramps_id}."
+
+
+PLACEHOLDER_HELP = "or '#n' for the record added by change n of the same list"
+
+MAX_CHANGES = 50
+
+
+class ChangeItem(_Data):
+    """Add a record, or change an existing one, as propose_change does."""
+
+    op: Literal["change"]
+    data: ObjectData = Field(
+        description="the fields of the new record, or the fields to change; "
+        f"references take Gramps IDs, {PLACEHOLDER_HELP}"
+    )
+    gramps_id: str = Field(
+        default="",
+        description=f"Gramps ID of the record to change, {PLACEHOLDER_HELP}; "
+        "empty to add a new record",
+    )
+
+
+class DeleteItem(_Data):
+    """Delete a record, as propose_delete does."""
+
+    op: Literal["delete"]
+    object_type: ObjectType
+    gramps_id: str = Field(description=f"Gramps ID of the record, {PLACEHOLDER_HELP}")
+
+
+ListItem = Annotated[ChangeItem | DeleteItem, Field(discriminator="op")]
+ChangeList = Annotated[list[ListItem], Field(min_length=1, max_length=MAX_CHANGES)]
+
+
+def _list_change(items: list[tuple[Change, str]]) -> Change:
+    """One change that applies a list of changes in order.
+
+    Each item is a change and the handle of the object it adds, if any. While
+    the list is applied, '#n' refers to the object added by change n.
+    """
+
+    def change(db: DbWriteBase, trans: DbTxn) -> None:
+        placeholders: dict[str, str] = {}
+        token = _placeholders.set(placeholders)
+        try:
+            for number, (each, handle) in enumerate(items, 1):
+                try:
+                    each(db, trans)
+                except ValueError as exc:
+                    raise ProposalError(f"Change {number}: {exc}") from exc
+                if handle:
+                    placeholders[f"#{number}"] = handle
+        finally:
+            _placeholders.reset(token)
+
+    return change
+
+
+def _summary(item: ChangeItem | DeleteItem, gramps_ids: dict[str, str]) -> str:
+    """The summary of a change of a list, with placeholders resolved."""
+    if isinstance(item, DeleteItem):
+        gramps_id = gramps_ids.get(item.gramps_id, item.gramps_id)
+        return f"Delete {item.object_type} {gramps_id}"
+    if not item.gramps_id:
+        return f"Add {item.data.object_type}: {_describe(item.data, gramps_ids)}"
+    gramps_id = gramps_ids.get(item.gramps_id, item.gramps_id)
+    return (
+        f"Change {item.data.object_type} {gramps_id}: "
+        f"{_describe(item.data, gramps_ids)}"
+    )
+
+
+@log_tool_call
+def propose_changes(
+    ctx: RunContext[AgentDeps],
+    changes: ChangeList,
+) -> str:
+    """Propose a list of changes at once: additions, changes and deletions.
+
+    Nothing is written: the user reviews and approves the changes in the app.
+    Each change works as in propose_change (op "change") or propose_delete
+    (op "delete"). The changes are applied in order and proposed together, or
+    not at all. A record added by an earlier change of the list has no Gramps
+    ID yet: refer to it as '#n', where n is the number of that change,
+    counted from 1. For example, to add a child to a family, add the person
+    in change 1 and give the family the children ["#1"] in change 2.
+
+    Args:
+        changes: The changes, in the order they are applied
+
+    Returns:
+        What was proposed, with the Gramps IDs of new records, or why nothing
+        was proposed.
+    """
+    items: list[Recipe] = []
+    for number, item in enumerate(changes, 1):
+        try:
+            if isinstance(item, DeleteItem):
+                items.append(_delete_recipe(item.object_type, item.gramps_id))
+            elif item.gramps_id:
+                _check_update(item.data)
+                items.append(_update_recipe(item.data, item.gramps_id))
+            else:
+                _check_add(item.data)
+                items.append(_add_recipe(item.data))
+        except ProposalError as exc:
+            return f"Nothing was proposed: Change {number}: {exc}"
+    result = _propose(ctx, "propose_changes", {"op": "list", "items": items}, [])
+    if isinstance(result, str):
+        return result
+    gramps_ids = {
+        f"#{number}": _new_gramps_id(result, item["handle"])
+        for number, item in enumerate(items, 1)
+        if item["op"] == "add"
+    }
+    # the summaries are only known now, with the new Gramps IDs
+    assert ctx.deps.proposal is not None  # else _propose returned an error
+    ctx.deps.proposal.summaries.extend(_summary(item, gramps_ids) for item in changes)
+    lines = []
+    for number, item in enumerate(changes, 1):
+        placeholder = f"#{number}"
+        if isinstance(item, ChangeItem) and placeholder in gramps_ids:
+            what = f"add {item.data.object_type} {gramps_ids[placeholder]}"
+        elif isinstance(item, DeleteItem):
+            gramps_id = gramps_ids.get(item.gramps_id, item.gramps_id)
+            what = f"delete {item.object_type} {gramps_id}"
+        else:
+            gramps_id = gramps_ids.get(item.gramps_id, item.gramps_id)
+            what = f"change {item.data.object_type} {gramps_id}"
+        lines.append(f"{number}. {what}")
+    return "Proposed (not applied yet):\n" + "\n".join(lines)
