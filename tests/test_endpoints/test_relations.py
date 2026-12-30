@@ -189,6 +189,14 @@ class TestRelationsAll(unittest.TestCase):
         )
         self.assertEqual(rv[0]["relationship_string"], "Stief-/Adoptivalttante")
 
+    def test_get_relations_all_parameter_locale_expected_result_partner(self):
+        """Test the relationship of partners is translated."""
+        url = TEST_URL + "cc8205d87831c772e87/cc8205d872f532ab14e/all"
+        rv = check_success(self, url)
+        self.assertEqual(rv[0]["relationship_string"], "husband")
+        rv = check_success(self, url + "?locale=it")
+        self.assertEqual(rv[0]["relationship_string"], "marito")
+
 
 class TestRelationsPrivatePerson(unittest.TestCase):
     """Test relation endpoints with a person hidden by the private proxy."""
@@ -345,6 +353,14 @@ class TestRelationPaths(unittest.TestCase):
         """Test labels are translated."""
         rv = check_success(self, self.url + "?locale=de")
         self.assertEqual(rv[0]["steps"][1]["relationship_string"], "Vater")
+
+    def test_get_relation_paths_parameter_locale_partner(self):
+        """Test the label of a partner is translated."""
+        url = TEST_URL + "cc8205d87831c772e87/cc8205d872f532ab14e/paths"
+        rv = check_success(self, url)
+        self.assertEqual(rv[0]["steps"][1]["relationship_string"], "husband")
+        rv = check_success(self, url + "?locale=it")
+        self.assertEqual(rv[0]["steps"][1]["relationship_string"], "marito")
 
     def test_get_relation_paths_same_person(self):
         """Test the path from a person to themselves."""

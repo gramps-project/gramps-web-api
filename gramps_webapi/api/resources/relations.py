@@ -164,6 +164,7 @@ class RelationsResource(ProtectedResource, GrampsJSONEncoder):
 
         locale = get_locale_for_language(args["locale"], default=True)
         calc = get_relationship_calculator(reinit=True, clocale=locale)
+        calc._locale = locale  # used by is_spouse
         calc.set_depth(args["depth"])
 
         data = calc.get_all_relationships(db_handle, person1, person2)
@@ -210,6 +211,7 @@ class RelationPathsResource(ProtectedResource, GrampsJSONEncoder):
         )
         locale = get_locale_for_language(args["locale"], default=True)
         calc = get_relationship_calculator(reinit=True, clocale=locale)
+        calc._locale = locale  # used by is_spouse
         result = []
         for path in paths:
             labels = label_path(calc, db_handle, graph, path)
