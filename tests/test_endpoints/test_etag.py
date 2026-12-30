@@ -86,6 +86,20 @@ class TestRequestCacheETag(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         return rv.headers["ETag"]
 
+    def test_etag_exposed_cross_origin(self):
+        """A browser client on another origin can read the ETag."""
+        headers = {**self.headers_admin, "Origin": "https://example.com"}
+        rv = self.client.get("/api/transactions/history/", headers=headers)
+        assert rv.status_code == 200
+        assert "ETag" in rv.headers
+        assert rv.access_control_expose_headers == {"X-Total-Count", "ETag"}
+        # polling clients also read the ETag of a 304
+        headers["If-None-Match"] = rv.headers["ETag"]
+        rv = self.client.get("/api/transactions/history/", headers=headers)
+        assert rv.status_code == 304
+        assert "ETag" in rv.headers
+        assert rv.access_control_expose_headers == {"X-Total-Count", "ETag"}
+
     def test_etag_stable(self):
         """Repeated requests get the same ETag."""
         path = "/api/notes/"
