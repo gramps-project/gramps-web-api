@@ -3061,6 +3061,17 @@ class ReportSchema(_Base):
     options_help = fields.Dict(
         metadata={"description": "Help information for all report options."},
     )
+    options_types = fields.Dict(
+        keys=fields.Str(),
+        values=fields.Str(),
+        metadata={
+            "description": (
+                "The type of each report option as the name of its Gramps option "
+                "class, e.g. PersonOption for a person or PersonListOption for a "
+                "list of people. Present when the options help is included."
+            )
+        },
+    )
     report_modes = fields.List(
         fields.Int(),
         metadata={"description": "Supported report output modes."},
