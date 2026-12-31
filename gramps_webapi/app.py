@@ -36,11 +36,16 @@ from gramps.gen.db.utils import get_dbid_from_path
 from gramps.gen.errors import HandleError
 from jwt.exceptions import PyJWTError
 from PIL import Image
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .api import api_blueprint
 from .api.cache import persistent_cache, request_cache, thumbnail_cache
-from .api.deprecations import DEPRECATED_ENV_OPTIONS, check_deprecations
+from .api.deprecations import (
+    DEPRECATED_ENV_OPTIONS,
+    check_deprecations,
+    get_overriding_db_options,
+)
 from .api.ratelimiter import limiter, limiter_per_tree, limiter_per_user
 from .api.resources.schemas import (
     CitationSchema,
@@ -62,7 +67,7 @@ from .api.telemetry import (
     update_telemetry_timestamp,
 )
 from .api.util import close_db, get_tree_from_jwt
-from .auth import user_db
+from .auth import config_get_all, user_db
 from .auth.oidc import init_oidc
 from .config import DefaultConfig, JWTConfig
 from .const import API_PREFIX, ENV_CONFIG_FILE, VERSION
@@ -85,6 +90,39 @@ def deprecated_config_from_env(app):
         if value:
             app.config[option] = value
     return app
+
+
+def _get_stored_config(app: Flask) -> dict[str, str | None]:
+    """Return the config options stored in the user database, if it is readable."""
+    with app.app_context():
+        try:
+            return config_get_all()
+        except SQLAlchemyError:
+            # e.g. a new database: `user migrate` creates the app before the tables
+            app.logger.debug("Could not read stored config options", exc_info=True)
+            return {}
+        finally:
+            # gunicorn's --preload forks the workers after this, and they must not
+            # share a pooled connection
+            user_db.session.remove()  # pylint: disable=no-member
+            user_db.engine.dispose()
+
+
+def log_deprecations(app: Flask, tree_backend: str | None) -> None:
+    """Log a warning for each deprecated option this deployment relies on."""
+    stored = _get_stored_config(app)
+    # stored values take precedence, as in `gramps_webapi.api.util.get_config`
+    effective = {**app.config, **{k: v for k, v in stored.items() if v is not None}}
+    for deprecation in check_deprecations(
+        app.config,
+        get_option=effective.get,
+        db_options=get_overriding_db_options(app.config, stored),
+        tree_backend=tree_backend,
+    ):
+        message = deprecation["message"]
+        if removed_in := deprecation["removed_in"]:
+            message += f" Support will be removed in Gramps Web API {removed_in}."
+        app.logger.warning("%s", message)
 
 
 def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = True):
@@ -158,13 +196,6 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
     if dbmgr is not None:
         tree_backend = get_dbid_from_path(dbmgr.path)
 
-    for deprecation in check_deprecations(app.config, tree_backend=tree_backend):
-        app.logger.warning(
-            "%s Support will be removed in Gramps Web API %s.",
-            deprecation["message"],
-            deprecation["removed_in"],
-        )
-
     if is_multi_tree and not app.config["MEDIA_PREFIX_TREE"]:
         warnings.warn(
             "You have enabled multi-tree support, but `MEDIA_PREFIX_TREE` is "
@@ -185,6 +216,8 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
 
     app.config["SQLALCHEMY_DATABASE_URI"] = app.config["USER_DB_URI"]
     user_db.init_app(app)
+
+    log_deprecations(app, tree_backend)
 
     # initialize OIDC if enabled
     init_oidc(app)

@@ -2553,7 +2553,9 @@ class DeprecationSchema(_Base):
         metadata={"description": "Name of the deprecated configuration option."},
     )
     replacement = fields.Str(
-        metadata={"description": "Name of the option to use instead."},
+        metadata={
+            "description": "Name of the option to use instead. Empty if there is none."
+        },
     )
     message = fields.Str(
         metadata={"description": "Human-readable description of the deprecation."},
@@ -2561,7 +2563,7 @@ class DeprecationSchema(_Base):
     removed_in = fields.Str(
         metadata={
             "description": "Version of Gramps Web API in which the option will stop"
-            " working."
+            " working. Empty if no release is scheduled."
         },
     )
 

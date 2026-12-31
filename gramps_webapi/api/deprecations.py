@@ -60,6 +60,21 @@ def _deprecation(
     }
 
 
+def get_overriding_db_options(
+    config: Mapping[str, Any], stored: Mapping[str, str | None]
+) -> list[str]:
+    """Return the options stored in the user database that change the config.
+
+    A stored value equal to the one in the app config is left out, since nothing
+    changes once it is no longer read.
+    """
+    return [
+        key
+        for key, value in stored.items()
+        if value is not None and value != str(config.get(key))
+    ]
+
+
 def check_deprecations(
     config: Mapping[str, Any],
     environ: Mapping[str, str] | None = None,
@@ -74,6 +89,8 @@ def check_deprecations(
     `db_options` are the options with a value stored in the user database that
     differs from the app config.
     `tree_backend` is the database backend of the tree in single-tree mode.
+
+    An empty `removed_in` means that no release is scheduled for the removal.
     """
     if environ is None:
         environ = os.environ
@@ -81,8 +98,10 @@ def check_deprecations(
         get_option = config.get
     deprecations = []
     for option in DEPRECATED_ENV_OPTIONS:
-        # a prefixed variable takes precedence, so the unprefixed one is unused
-        if environ.get(option) and not environ.get(f"GRAMPSWEB_{option}"):
+        if not environ.get(option):
+            continue
+        prefixed_value = environ.get(f"GRAMPSWEB_{option}")
+        if not prefixed_value:
             deprecations.append(
                 _deprecation(
                     option,
@@ -90,6 +109,20 @@ def check_deprecations(
                     f"Setting the `{option}` config option via the `{option}`"
                     f" environment variable is deprecated. Please use"
                     f" `GRAMPSWEB_{option}` instead.",
+                )
+            )
+        elif prefixed_value != environ[option]:
+            # the prefixed variable may be a default of the Docker image, so the
+            # admin may not know that theirs is ignored. Advise removing it, since
+            # applying it now could switch to another database or secret key.
+            deprecations.append(
+                _deprecation(
+                    option,
+                    "",
+                    f"The `{option}` environment variable is ignored because"
+                    f" `GRAMPSWEB_{option}` is set to a different value. Please"
+                    f" remove `{option}`.",
+                    removed_in="",
                 )
             )
     if (
@@ -112,27 +145,23 @@ def check_deprecations(
     if (
         config["EMAIL_USE_SSL"] is None
         and config["EMAIL_USE_STARTTLS"] is None
+        # implicit TLS stays the default without `EMAIL_USE_TLS`, so only
+        # deployments that turned it off have to change anything
+        and not config["EMAIL_USE_TLS"]
         # only relevant if e-mails are sent at all; may be stored in the database,
         # so this is looked up last to avoid the query where possible
         and get_option("DEFAULT_FROM_EMAIL")
     ):
-        # `EMAIL_USE_TLS` enables implicit TLS, otherwise STARTTLS is used unless
-        # the SMTP port is 25 - see `gramps_webapi.api.util._resolve_smtp_config`
-        if config["EMAIL_USE_TLS"]:
-            replacement = "EMAIL_USE_SSL"
-            advice = "Please set `EMAIL_USE_SSL` to `True` instead."
-        else:
-            replacement = "EMAIL_USE_STARTTLS"
-            advice = (
-                "Please set `EMAIL_USE_STARTTLS` to `True` instead, unless your SMTP"
-                " server is on port 25 without encryption, in which case set it to"
-                " `False`."
-            )
+        # without `EMAIL_USE_TLS`, STARTTLS is used unless the SMTP port is 25 -
+        # see `gramps_webapi.api.util._resolve_smtp_config`
         deprecations.append(
             _deprecation(
                 "EMAIL_USE_TLS",
-                replacement,
-                f"The `EMAIL_USE_TLS` config option is deprecated. {advice}",
+                "EMAIL_USE_STARTTLS",
+                "The `EMAIL_USE_TLS` config option is deprecated. Please set"
+                " `EMAIL_USE_STARTTLS` to `True` instead, unless your SMTP server"
+                " is on port 25 without encryption, in which case set it to"
+                " `False`.",
             )
         )
     # removed early under the optional-feature exception, see ROADMAP.md
@@ -156,6 +185,7 @@ def check_deprecations(
                 "The `PostgreSQL` database backend is deprecated. Please export"
                 " the family tree in Gramps XML format and import it into a new"
                 " tree using the `SharedPostgreSQL` or `SQLite` backend.",
+                removed_in="",
             )
         )
     # without a queue, tasks run inside the web request - see `run_task`

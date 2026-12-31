@@ -46,7 +46,7 @@ from ...dbmanager import WebDbManager
 from ..auth import has_permissions, require_permissions
 from ..backup_store import backups_enabled
 from ..blueprint import api_blueprint
-from ..deprecations import check_deprecations
+from ..deprecations import check_deprecations, get_overriding_db_options
 from ..search import get_search_indexer
 from ..tasks import queue_search_index_build
 from ..util import (
@@ -252,12 +252,7 @@ def _get_server_metadata() -> dict[str, Any]:
         result["deprecations"] = check_deprecations(
             current_app.config,
             get_option=get_config,
-            # once the app config has the same value, nothing changes in 4.0
-            db_options=[
-                key
-                for key, value in config_get_all().items()
-                if value is not None and value != str(current_app.config.get(key))
-            ],
+            db_options=get_overriding_db_options(current_app.config, config_get_all()),
             tree_backend=_get_single_tree_backend(is_multi_tree),
         )
     return result
