@@ -113,6 +113,43 @@ John Doe,Jane Doe,10,50018165,82402437,rs2928402,rs4934387,36.6,17920"""
     }
 
 
+def test_quoted_name_with_comma():
+    """Test that a comma in a quoted name does not shift the columns."""
+    string = """Name,"Match name",Chromosome,"Start Location","End Location","Start RSID","End RSID",Centimorgans,SNPs
+"Doe, John",Jane Doe,10,11830498,29606974,rs7924203,rs11007524,27.7,11520"""
+    segments = parse_raw_dna_match_string(string)
+    assert segments == [
+        {
+            "chromosome": "10",
+            "start": 11830498,
+            "stop": 29606974,
+            "side": "U",
+            "cM": 27.7,
+            "SNPs": 11520,
+            "comment": "Doe, John",
+        }
+    ]
+
+
+def test_all_fields_quoted():
+    """Test a table with quotes around all fields and thousands separators."""
+    header = '"chr","start","end","cm","snps","name"\n'
+    row = '"3","56,950,055","64,247,327","10.9","1,375","Luther Robinson"'
+    expected = [
+        {
+            "chromosome": "3",
+            "start": 56950055,
+            "stop": 64247327,
+            "side": "U",
+            "cM": 10.9,
+            "SNPs": 1375,
+            "comment": "Luther Robinson",
+        }
+    ]
+    assert parse_raw_dna_match_string(header + row) == expected
+    assert parse_raw_dna_match_string(row) == expected
+
+
 def test_gedmatch_german_locale():
     """Test the Gedmatch CSV format with German locale."""
     string = """Chr 	B37 Start Pos'n	B37 End Pos'n	Centimorgans (cM)	SNPs 	Segment threshold	Bunch limit	SNP Density Ratio
