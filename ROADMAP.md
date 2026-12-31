@@ -42,9 +42,8 @@ Configuration via the database is removed in 4.0, so that all configuration is i
 
 Multi-tree mode becomes the default for new installations in 4.0
 ([#885](https://github.com/gramps-project/gramps-web-api/issues/885)).
-Existing single-tree deployments keep working without changes. Single-tree mode will be
-removed in a later major, once deployments can be migrated automatically.
+Existing single-tree deployments keep working without changes for now.
 
-The `PostgreSQL` backend is deprecated, because it is not compatible with multi-tree mode.
-It will be removed together with single-tree mode, not in 4.0. Both the `SharedPostgreSQL`
-and `SQLite` backends will continue to be fully supported.
+The `PostgreSQL` backend is deprecated, because it is not compatible with multi-tree mode,
+but remains available for now. Both the `SharedPostgreSQL` and `SQLite` backends will
+continue to be fully supported.
