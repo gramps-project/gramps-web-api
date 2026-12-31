@@ -77,6 +77,11 @@ def load_backup_db(file_name: str, extension: str) -> DbReadBase:
         config.get("preferences.rprefix"),
         config.get("preferences.nprefix"),
     )
+    # The importer rewrites Gramps IDs to the configured formats. A restore must
+    # keep the backup's IDs, or a changed format (the defaults differ between
+    # Gramps 6.0 and 6.1) would make every object count as modified.
+    for prefix in ("", "o", "f", "s", "c", "p", "e", "r", "n"):
+        setattr(db_handle, f"{prefix}id2user_format", lambda gramps_id: gramps_id)
     try:
         run_import(
             db_handle=db_handle, file_name=file_name, extension=extension, delete=False

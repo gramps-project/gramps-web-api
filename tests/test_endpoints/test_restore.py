@@ -26,6 +26,7 @@ import uuid
 from unittest.mock import patch
 
 from gramps.cli.clidbman import CLIDbManager
+from gramps.gen.config import config
 from gramps.gen.dbstate import DbState
 from gramps.gen.utils.resourcepath import ResourcePath
 
@@ -179,6 +180,38 @@ class TestRestoreFile(unittest.TestCase):
         self.assertEqual(rv.status_code, 200)
         self.assertEqual(
             len(check_success(self, f"{BASE_URL}/people/")), SMALL_TREE_PEOPLE
+        )
+
+    def test_restore_keeps_gramps_ids(self):
+        """IDs are restored as they are in the backup, whatever the ID formats."""
+        self._empty_tree()
+        rv = self._post_backup(IMPORT_URL)
+        self.assertEqual(rv.status_code, 201)
+        people = check_success(self, f"{BASE_URL}/people/")
+        # wider than the IDs in the backup, like the defaults of Gramps 6.1
+        # compared to those of 6.0
+        for prefix in "iofscpern":
+            key = f"preferences.{prefix}prefix"
+            self.addCleanup(config.set, key, config.get(key))
+            config.set(key, f"{prefix.upper()}%09d")
+        rv = self._post_backup(RESTORE_URL + "?dry_run=true")
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(set(rv.json["to_update"].values()), {0})
+        # restoring a deleted person brings back the original ID
+        person = people[0]
+        headers = fetch_header(self.client, role=ROLE_OWNER)
+        rv = self.client.delete(
+            f"{BASE_URL}/people/{person['handle']}", headers=headers
+        )
+        self.assertEqual(rv.status_code, 200)
+        rv = self._post_backup(RESTORE_URL)
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(
+            {obj["handle"]: obj["gramps_id"] for obj in people},
+            {
+                obj["handle"]: obj["gramps_id"]
+                for obj in check_success(self, f"{BASE_URL}/people/")
+            },
         )
 
     def test_restore_while_locked_is_rejected_without_leaking_upload(self):
