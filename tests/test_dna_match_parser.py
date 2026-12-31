@@ -150,6 +150,17 @@ def test_all_fields_quoted():
     assert parse_raw_dna_match_string(row) == expected
 
 
+def test_empty_rows_of_a_spreadsheet():
+    """Test that rows consisting only of delimiters are skipped."""
+    header = "chr\tstart\tend\tcm\tsnps\tname\n"
+    row = "3\t56950055\t64247327\t10.9\t1375\tLuther Robinson\n"
+    expected = parse_raw_dna_match_string(header + row)
+    assert len(expected) == 1
+    empty_row = "\t\t\t\t\t\n"
+    string = header + empty_row + row + empty_row + row
+    assert parse_raw_dna_match_string(string) == expected * 2
+
+
 def test_gedmatch_german_locale():
     """Test the Gedmatch CSV format with German locale."""
     string = """Chr 	B37 Start Pos'n	B37 End Pos'n	Centimorgans (cM)	SNPs 	Segment threshold	Bunch limit	SNP Density Ratio

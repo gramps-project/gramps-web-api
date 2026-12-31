@@ -269,6 +269,8 @@ def parse_raw_dna_match_string(raw_string: str) -> list[MatchSegment]:
         return []
     segments = []
     for fields in data:
+        if not any(field.strip() for field in fields):
+            continue
         try:
             match_segment = process_row(fields=fields, order=order)
         except (ValueError, TypeError):
