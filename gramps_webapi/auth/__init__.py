@@ -884,23 +884,31 @@ def add_tree_usage_media(tree: str, size: int) -> None:
 
 def set_tree_details(
     tree: str,
-    quota_media: Optional[int] = None,
-    quota_people: Optional[int] = None,
-    min_role_ai: Optional[int] = None,
+    quota_media: Optional[int] = UNCHANGED,
+    quota_people: Optional[int] = UNCHANGED,
+    quota_ai: Optional[int] = UNCHANGED,
+    min_role_ai: Optional[int] = UNCHANGED,
 ) -> None:
-    """Set the tree details like quotas and minimum role for chat."""
-    if quota_media is None and quota_people is None and min_role_ai is None:
+    """Set the tree details like quotas and minimum role for chat.
+
+    A quota of None removes the limit, and a `min_role_ai` of None disables
+    chat for everyone. Details that are not given are left alone.
+    """
+    details = {
+        "quota_media": quota_media,
+        "quota_people": quota_people,
+        "quota_ai": quota_ai,
+        "min_role_ai": min_role_ai,
+    }
+    changes = {key: val for key, val in details.items() if val is not UNCHANGED}
+    if not changes:
         return
     query = user_db.session.query(Tree)  # pylint: disable=no-member
     tree_obj = query.filter_by(id=tree).scalar()
     if not tree_obj:
         tree_obj = Tree(id=tree)
-    if quota_media is not None:
-        tree_obj.quota_media = quota_media
-    if quota_people is not None:
-        tree_obj.quota_people = quota_people
-    if min_role_ai is not None:
-        tree_obj.min_role_ai = min_role_ai
+    for key, value in changes.items():
+        setattr(tree_obj, key, value)
     user_db.session.add(tree_obj)  # pylint: disable=no-member
     user_db.session.commit()  # pylint: disable=no-member
 
