@@ -3579,7 +3579,8 @@ class UserSchema(_Base):
         metadata={
             "description": "Handle of the person in the user's tree that the"
             " user is, set by an owner. Null if there is none, if the person no"
-            " longer exists or if the caller can't see them."
+            " longer exists, if the caller can't see them or if the tree can't"
+            " be read. Left out of the user list with `check_person_links=false`."
         },
     )
     oidc_accounts = fields.List(

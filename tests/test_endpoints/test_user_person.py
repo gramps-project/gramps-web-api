@@ -27,6 +27,7 @@ import uuid
 from unittest.mock import patch
 
 from gramps.cli.clidbman import CLIDbManager
+from gramps.gen.db.exceptions import DbUpgradeRequiredError
 from gramps.gen.dbstate import DbState
 
 from gramps_webapi.api.llm import user_person_instructions
@@ -39,6 +40,7 @@ from gramps_webapi.auth.const import (
     ROLE_OWNER,
 )
 from gramps_webapi.const import ENV_CONFIG_FILE, TEST_AUTH_CONFIG
+from gramps_webapi.dbmanager import WebDbManager
 
 BASE_URL = "/api"
 
@@ -291,6 +293,54 @@ class TestUserPerson(unittest.TestCase):
         links = {user["name"]: user["person_handle"] for user in rv.json}
         self.assertEqual(links["member"], handle)
         self.assertIsNone(links["other_member"])
+
+    def _break_tree(self, tree, exc):
+        """Return a patch that makes opening one of the trees fail."""
+        get_db = WebDbManager.get_db
+
+        def get_db_or_fail(dbmgr, *args, **kwargs):
+            if dbmgr.dirname == tree:
+                raise exc
+            return get_db(dbmgr, *args, **kwargs)
+
+        return patch.object(WebDbManager, "get_db", get_db_or_fail)
+
+    def test_unreadable_tree_does_not_break_the_user_list(self):
+        handle = self._create_person()
+        self._link("member", handle)
+        other_handle = self._create_person(owner="other_owner")
+        self._link("other_member", other_handle, as_user="other_owner")
+        headers = self._headers("admin")
+        for exc in (DbUpgradeRequiredError(18, 21), OSError("no connection")):
+            with self.subTest(exc=exc), self._break_tree(self.other_tree, exc):
+                with self.assertLogs("gramps_webapi.api.resources.user", "WARNING"):
+                    rv = self.client.get(f"{BASE_URL}/users/", headers=headers)
+                self.assertEqual(rv.status_code, 200, rv.json)
+                links = {user["name"]: user["person_handle"] for user in rv.json}
+                self.assertEqual(links["member"], handle)
+                self.assertIsNone(links["other_member"])
+        # the link itself is kept
+        self.assertEqual(self._get("other_member", as_user="admin"), other_handle)
+
+    def test_unreadable_own_tree_does_not_break_user_details(self):
+        self._link("member", self._create_person())
+        with self._break_tree(self.tree, DbUpgradeRequiredError(18, 21)):
+            self.assertIsNone(self._get("-", as_user="member"))
+            self.assertIsNone(self._get("member"))
+
+    def test_user_list_without_person_links(self):
+        self._link("member", self._create_person())
+        for name in ("admin", "owner"):
+            headers = self._headers(name)
+            with patch.object(WebDbManager, "get_db") as get_db:
+                rv = self.client.get(
+                    f"{BASE_URL}/users/?check_person_links=false", headers=headers
+                )
+            self.assertEqual(rv.status_code, 200, rv.json)
+            get_db.assert_not_called()
+            self.assertIn("member", [user["name"] for user in rv.json])
+            for user in rv.json:
+                self.assertNotIn("person_handle", user)
 
     def test_assistant_is_not_told_about_a_hidden_person(self):
         self._link("guest", self._create_person(private=True))
