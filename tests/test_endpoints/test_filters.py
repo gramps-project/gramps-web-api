@@ -902,6 +902,14 @@ class TestFilterErrorDetails(unittest.TestCase):
             (detail,) = error["messages"]["query"]["rules"]["rules"]["0"]["values"]["0"]
             assert text in detail
 
+    def test_goql_expression_missing(self):
+        """A MatchesQuery without an expression is refused before anything
+        is evaluated."""
+        error = self._error({"rules": [{"name": "MatchesQuery", "values": []}]})
+        assert error["message"] == "Invalid MatchesQuery expression"
+        assert error["type"] == "invalid_query"
+        assert error["messages"]["query"]["rules"]["rules"]["0"]["values"]
+
     def test_invalid_goql_in_sub_filter(self):
         """The path leads to the rule inside the nested filter, and the
         expression is rejected before anything is evaluated."""

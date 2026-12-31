@@ -19,15 +19,38 @@
 
 """Tests for the /api/exporters endpoints using example_gramps."""
 
+import json
+import os
+import re
+import tempfile
 import unittest
 from mimetypes import types_map
 from unittest.mock import patch
+from urllib.parse import quote
 
 from gedcom7.validator import Error
 from jsonschema import validate
+from gramps.cli.user import User
+from gramps.gen.db import DbTxn
+from gramps.gen.db.utils import import_as_dict, make_database
+from gramps.gen.filters import GenericFilterFactory, rules
+from gramps.gen.lib import (
+    Note,
+    Person,
+    Place,
+    PlaceRef,
+    StyledText,
+    StyledTextTag,
+    StyledTextTagType,
+    Tag,
+)
+from gramps.gen.lib.json_utils import object_to_dict
 from gramps_gedcom7 import ExportValidationError, MissingObjectsError, Report
 from gramps_gedcom7.export.errors import MissingReference, ValidationProblem
 from gramps_gedcom7.report import GrampsObject
+
+from gramps_webapi.api.export_proxy import PlaceSelectionProxyDb
+from gramps_webapi.api.resources.filters import GoqlRule
 
 from . import BASE_URL, get_single_tree_test_client, get_test_client
 from .checks import (
@@ -605,3 +628,430 @@ class TestExportersExtensionFilePost(unittest.TestCase):
         assert res.json["messages"] == ["Person I0042: attribute Caste not written"]
         schema, resolver = get_openapi_schema_validator(self.client, "ExportResult")
         validate(instance=res.json, schema=schema, resolver=resolver)
+
+
+def _rules(*rules, **filter_parms) -> str:
+    """Return a filter with `rules` as the URL-encoded JSON of a query parameter."""
+    return quote(json.dumps({**filter_parms, "rules": list(rules)}))
+
+
+def _goql(expression: str) -> dict:
+    """Return a MatchesQuery rule for a GOQL expression."""
+    return {"name": "MatchesQuery", "values": [expression]}
+
+
+def _person_handles(xml: bytes) -> set[bytes]:
+    """Return the handles of the people in an uncompressed Gramps XML export."""
+    return set(re.findall(rb'<person handle="_(\w+)"', xml))
+
+
+def _bookmarks(xml: bytes) -> list[tuple[bytes, bytes]]:
+    """Return the target and handle of each bookmark in an uncompressed Gramps
+    XML export."""
+    return re.findall(rb'<bookmark target="(\w+)" hlink="_(\w+)"', xml)
+
+
+class TestExportersFileRules(unittest.TestCase):
+    """Test the person_rules, event_rules, note_rules and place_rules export
+    parameters.
+
+    The test client is a multi-tree setup, where custom filters cannot be
+    saved, so these filters are only ever sent with the request.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        """Test class setup."""
+        cls.client = get_test_client()
+
+    def _get(self, query: str):
+        header = fetch_header(self.client)
+        return self.client.get(
+            f"{TEST_URL}gramps/file?compress=0&{query}", headers=header
+        )
+
+    def _error(self, rv, status: int) -> dict:
+        self.assertEqual(rv.status_code, status)
+        return rv.json["error"]
+
+    def test_person_rules_goql(self):
+        """Only the people a GOQL person filter matches are exported."""
+        rv = self._get("person_rules=" + _rules(_goql("gramps_id == 'I0044'")))
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
+    def test_person_rules_function_and_invert(self):
+        """`function` and `invert` apply as in the list endpoints' `rules`."""
+        everyone = _person_handles(self._get("").data)
+        rv = self._get(
+            "person_rules="
+            + _rules(
+                _goql("gramps_id == 'I0044'"),
+                _goql("gramps_id == 'I0045'"),
+                function="or",
+                invert=True,
+            )
+        )
+        self.assertEqual(rv.status_code, 200)
+        exported = _person_handles(rv.data)
+        self.assertEqual(len(exported), len(everyone) - 2)
+        self.assertNotIn(b"GNUJQCL9MD64AM56OH", exported)
+
+    def test_person_rules_with_gramps_id(self):
+        """A starting person only goes with a built-in person filter, so it
+        is refused with a filter in the request, as without `person`."""
+        rv = self._get(
+            "person_rules=" + _rules(_goql("gramps_id == 'I0044'")) + "&gramps_id=I0044"
+        )
+        self.assertEqual(rv.status_code, 422)
+
+    def test_event_rules_goql(self):
+        """A GOQL event filter leaves out the events it doesn't match."""
+        rv = self._get("event_rules=" + _rules(_goql("type == 'Death'")))
+        self.assertEqual(rv.status_code, 200)
+        self.assertNotIn(b"a5af0eb698f29568502", rv.data)
+
+    def test_note_rules_gramps_rule(self):
+        """A filter in the request can use Gramps' own rules too."""
+        rv = self._get(
+            "note_rules=" + _rules({"name": "HasType", "values": ["Person Note"]})
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertNotIn(b"ac380498bac48eedee8", rv.data)
+
+    def test_rules_and_name_together(self):
+        """A filter name and a filter in the request can't both be given."""
+        rv = self._get(
+            "person=Descendants&gramps_id=I0044&person_rules="
+            + _rules(_goql("gramps_id == 'I0044'"))
+        )
+        error = self._error(rv, 422)
+        self.assertIn("person_rules", error["messages"]["query"])
+
+    def test_rules_bad_json(self):
+        """A filter that isn't JSON is a 400."""
+        self._error(self._get("person_rules=" + quote("{not json")), 400)
+
+    def test_rules_bad_schema(self):
+        """A filter that doesn't follow the filter schema is a 422."""
+        rv = self._get("person_rules=" + quote(json.dumps({"rules": []})))
+        error = self._error(rv, 422)
+        self.assertIn("person_rules", error["messages"]["query"])
+
+    def test_rules_bad_goql(self):
+        """An invalid GOQL expression is a 422 that names the parameter."""
+        rv = self._get("person_rules=" + _rules(_goql("not_a_field == 1")))
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Invalid MatchesQuery expression")
+        self.assertIn("person_rules", error["messages"]["query"])
+
+    def test_rules_nested(self):
+        """Nested filters are refused."""
+        rv = self._get(
+            "person_rules=" + _rules({"rules": [_goql("gramps_id == 'I0044'")]})
+        )
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Nested filters are not supported here")
+
+    def test_rules_evaluation_error(self):
+        """A filter that fails when it runs is a 422, as on the list endpoints,
+        for plugin exporters and GEDCOM 7 alike."""
+        # HasNameOf needs more values than this, which only shows when it runs
+        query = "person_rules=" + _rules({"name": "HasNameOf", "values": ["x"]})
+        header = fetch_header(self.client)
+        for extension in ["gramps", "ged7"]:
+            rv = self.client.get(f"{TEST_URL}{extension}/file?{query}", headers=header)
+            error = self._error(rv, 422)
+            self.assertEqual(
+                error["message"], "Filter person_rules could not be evaluated"
+            )
+            self.assertIn("person_rules", error["messages"]["query"])
+        rv = self.client.post(f"{TEST_URL}gramps/file?{query}", headers=header)
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Filter person_rules could not be evaluated")
+
+    def test_rules_goql_expression_missing(self):
+        """A MatchesQuery without an expression is refused before queuing."""
+        header = fetch_header(self.client)
+        with patch("gramps_webapi.api.resources.exporters.run_task") as run_task:
+            rv = self.client.post(
+                f"{TEST_URL}gramps/file?person_rules="
+                + _rules({"name": "MatchesQuery", "values": []}),
+                headers=header,
+            )
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Invalid MatchesQuery expression")
+        run_task.assert_not_called()
+
+    def test_env(self):
+        """`env` supplies the values of Env.NAMEs in a GOQL filter."""
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        rv = self._get(
+            "person_rules=" + _rules(_goql("handle == Env.HOME_PERSON")) + "&env=" + env
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
+    def test_env_list(self):
+        """A list value in `env` works with `in`."""
+        env = quote(json.dumps({"IDS": ["I0044", "I0045"]}))
+        rv = self._get(
+            "person_rules=" + _rules(_goql("gramps_id in Env.IDS")) + "&env=" + env
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(len(_person_handles(rv.data)), 2)
+        self.assertIn(b"GNUJQCL9MD64AM56OH", _person_handles(rv.data))
+
+    def test_env_missing(self):
+        """An Env.NAME with no value is refused before queuing, naming the
+        filter."""
+        header = fetch_header(self.client)
+        with patch("gramps_webapi.api.resources.exporters.run_task") as run_task:
+            rv = self.client.post(
+                f"{TEST_URL}gramps/file?person_rules="
+                + _rules(_goql("handle == Env.HOME_PERSON")),
+                headers=header,
+            )
+        error = self._error(rv, 422)
+        self.assertEqual(error["message"], "Invalid MatchesQuery expression")
+        self.assertIn("person_rules", error["messages"]["query"])
+        run_task.assert_not_called()
+
+    def test_env_unused(self):
+        """An `env` that no filter uses is refused, rather than ignored."""
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        for query in [
+            "env=" + env,
+            "person_rules=" + _rules(_goql("gramps_id == 'I0044'")) + "&env=" + env,
+        ]:
+            error = self._error(self._get(query), 422)
+            self.assertIn("env", error["messages"]["query"])
+
+    def test_env_invalid(self):
+        """`env` must be a JSON object."""
+        query = "person_rules=" + _rules(_goql("handle == Env.HOME_PERSON"))
+        self._error(self._get(query + "&env=" + quote("{not json")), 400)
+        error = self._error(self._get(query + "&env=" + quote('["x"]')), 422)
+        self.assertIn("env", error["messages"]["query"])
+
+    def test_post_env(self):
+        """The export job gets `env` too."""
+        header = fetch_header(self.client)
+        env = quote(json.dumps({"HOME_PERSON": "GNUJQCL9MD64AM56OH"}))
+        rv = self.client.post(
+            f"{TEST_URL}gramps/file?compress=0&person_rules="
+            + _rules(_goql("handle == Env.HOME_PERSON"))
+            + "&env="
+            + env,
+            headers=header,
+        )
+        self.assertEqual(rv.status_code, 201)
+        rv = self.client.get(rv.json["url"], headers=header)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
+    def test_post_rules(self):
+        """The export job uses the filter."""
+        header = fetch_header(self.client)
+        rv = self.client.post(
+            f"{TEST_URL}gramps/file?compress=0&person_rules="
+            + _rules(_goql("gramps_id == 'I0044'")),
+            headers=header,
+        )
+        self.assertEqual(rv.status_code, 201)
+        rv = self.client.get(rv.json["url"], headers=header)
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(_person_handles(rv.data), {b"GNUJQCL9MD64AM56OH"})
+
+    def test_post_rules_checked_before_queuing(self):
+        """An invalid filter is refused before an export job is queued."""
+        header = fetch_header(self.client)
+        with patch("gramps_webapi.api.resources.exporters.run_task") as run_task:
+            rv = self.client.post(
+                f"{TEST_URL}gramps/file?person_rules="
+                + _rules(_goql("not_a_field == 1")),
+                headers=header,
+            )
+        self.assertEqual(rv.status_code, 422)
+        run_task.assert_not_called()
+
+    def test_goql_sql_path(self):
+        """A GOQL person filter is answered by SQL unless it sits behind a
+        proxy, such as the privacy filter, and both give the same people."""
+        prepared = []
+        original = GoqlRule.prepare
+
+        def prepare(rule, db, user):
+            original(rule, db, user)
+            prepared.append(rule.selected_handles)
+
+        query = "person_rules=" + _rules(_goql("gramps_id == 'I0044'"))
+        with patch.object(GoqlRule, "prepare", prepare):
+            direct = self._get(query)
+            behind_proxy = self._get(query + "&private=true")
+        self.assertEqual(prepared[0], {"GNUJQCL9MD64AM56OH"})
+        self.assertIsNone(prepared[1])
+        self.assertEqual(
+            _person_handles(direct.data), _person_handles(behind_proxy.data)
+        )
+
+    def _import(self, xml: bytes):
+        """Import an uncompressed Gramps XML export into an empty database."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "export.gramps")
+            with open(path, "wb") as file:
+                file.write(xml)
+            return import_as_dict(path, User())
+
+    def test_bookmarks_of_excluded_records(self):
+        """Bookmarks to records a filter leaves out are left out too; the
+        import would otherwise lose the bookmarks after them."""
+        bookmarks = _bookmarks(self._get("").data)
+        self.assertGreater(len(bookmarks), 1)
+        last = [handle for target, handle in bookmarks if target == b"person"][-1]
+        rv = self._get("person_rules=" + _rules(_goql(f"handle == '{last.decode()}'")))
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(
+            [handle for target, handle in _bookmarks(rv.data) if target == b"person"],
+            [last],
+        )
+        self.assertEqual(len(self._import(rv.data).bookmarks.get()), 1)
+
+    def test_place_rules_all(self):
+        """All places, with what they use, but no people, families or events."""
+        full = self._import(self._get("").data)
+        rv = self._get("place_rules=" + _rules({"name": "AllPlaces", "values": []}))
+        self.assertEqual(rv.status_code, 200)
+        exported = self._import(rv.data)
+        self.assertEqual(exported.get_number_of_places(), full.get_number_of_places())
+        self.assertEqual(exported.get_number_of_people(), 0)
+        self.assertEqual(exported.get_number_of_families(), 0)
+        self.assertEqual(exported.get_number_of_events(), 0)
+        self.assertLess(exported.get_number_of_notes(), full.get_number_of_notes())
+        self.assertEqual(exported.get_researcher().get_name(), "")
+        for place in full.iter_places():
+            copy = exported.get_place_from_handle(place.handle)
+            self.assertEqual(object_to_dict(copy), object_to_dict(place))
+
+    def test_place_rules_enclosing(self):
+        """The places enclosing a matching place come along."""
+        full = self._import(self._get("").data)
+        place = next(
+            p
+            for p in full.iter_places()
+            if p.placeref_list
+            and full.get_place_from_handle(p.placeref_list[0].ref).placeref_list
+        )
+        expected = set()
+        queue = [place.handle]
+        while queue:
+            handle = queue.pop()
+            expected.add(handle)
+            parents = full.get_place_from_handle(handle).placeref_list
+            queue.extend(ref.ref for ref in parents)
+        self.assertGreater(len(expected), 2)
+        rv = self._get(
+            "place_rules="
+            + _rules(_goql("handle in Env.PLACES"))
+            + "&env="
+            + quote(json.dumps({"PLACES": [place.handle]}))
+        )
+        self.assertEqual(rv.status_code, 200)
+        exported = self._import(rv.data)
+        self.assertEqual(set(exported.iter_place_handles()), expected)
+
+    def test_place_rules_none_match(self):
+        """A filter that matches no place exports nothing, not everything."""
+        rv = self._get("place_rules=" + _rules(_goql("gramps_id == 'none'")))
+        self.assertEqual(rv.status_code, 200)
+        self.assertNotIn(b"<placeobj", rv.data)
+        self.assertNotIn(b"<note ", rv.data)
+        self.assertEqual(_bookmarks(rv.data), [])
+
+    def test_place_rules_with_sequence(self):
+        """place_rules applies whatever `sequence` says."""
+        rv = self._get(
+            "sequence=privacy&place_rules="
+            + _rules({"name": "AllPlaces", "values": []})
+        )
+        self.assertEqual(rv.status_code, 200)
+        self.assertEqual(_person_handles(rv.data), set())
+
+    def test_place_rules_conflicts(self):
+        """place_rules can't be combined with what selects or keeps people."""
+        places = "place_rules=" + _rules({"name": "AllPlaces", "values": []})
+        for other in [
+            "person=Descendants&gramps_id=I0044",
+            "person_rules=" + _rules(_goql("gramps_id == 'I0044'")),
+            "event_rules=" + _rules(_goql("type == 'Death'")),
+            "reference=1",
+        ]:
+            error = self._error(self._get(f"{places}&{other}"), 422)
+            self.assertIn("place_rules", error["messages"]["query"])
+
+    def test_post_place_rules(self):
+        """The export job uses place_rules."""
+        header = fetch_header(self.client)
+        rv = self.client.post(
+            f"{TEST_URL}gramps/file?compress=0&place_rules="
+            + _rules({"name": "AllPlaces", "values": []}),
+            headers=header,
+        )
+        self.assertEqual(rv.status_code, 201)
+        rv = self.client.get(rv.json["url"], headers=header)
+        self.assertIn(b"<placeobj", rv.data)
+        self.assertEqual(_person_handles(rv.data), set())
+
+
+class TestPlaceSelectionProxyDb(unittest.TestCase):
+    """Test what the proxy behind place_rules collects."""
+
+    def test_collects(self):
+        """A place keeps its own tags, and a note's links to records that
+        aren't included are dropped, not followed."""
+        db = make_database("sqlite")
+        db.load(":memory:")
+        with DbTxn("Add test data", db) as trans:
+            tags = {}
+            for name in ["inner", "outer", "unused"]:
+                tag = Tag()
+                tag.set_name(name)
+                tags[name] = db.add_tag(tag, trans)
+            person = db.add_person(Person(), trans)
+            outer = Place()
+            outer.add_tag(tags["outer"])
+            db.add_place(outer, trans)
+            other = db.add_place(Place(), trans)
+            links = [
+                f"gramps://Person/handle/{person}",
+                f"gramps://Place/handle/{outer.handle}",
+                "https://example.com",
+            ]
+            note = Note()
+            note.set_styledtext(
+                StyledText(
+                    "abc",
+                    [
+                        StyledTextTag(StyledTextTagType.LINK, link, [(i, i + 1)])
+                        for i, link in enumerate(links)
+                    ],
+                )
+            )
+            db.add_note(note, trans)
+            inner = Place()
+            inner.add_tag(tags["inner"])
+            inner.add_note(note.handle)
+            ref = PlaceRef()
+            ref.ref = outer.handle
+            inner.add_placeref(ref)
+            db.add_place(inner, trans)
+        place_filter = GenericFilterFactory("Place")()
+        place_filter.add_rule(rules.place.HasIdOf([inner.gramps_id]))
+        proxy = PlaceSelectionProxyDb(db, place_filter)
+        self.assertEqual(set(proxy.iter_place_handles()), {inner.handle, outer.handle})
+        self.assertNotIn(other, set(proxy.iter_place_handles()))
+        self.assertEqual(set(proxy.iter_tag_handles()), {tags["inner"], tags["outer"]})
+        self.assertEqual(list(proxy.iter_person_handles()), [])
+        for exported in [proxy.get_note_from_handle(note.handle), *proxy.iter_notes()]:
+            self.assertEqual(exported.get(), "abc")
+            self.assertEqual([tag.value for tag in exported.text.get_tags()], links[1:])
+        db.close()

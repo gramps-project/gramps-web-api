@@ -23,10 +23,11 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import uuid
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 import gramps_gedcom7
 from celery import Task
@@ -43,8 +44,12 @@ from gramps.gen.proxy import (
     ReferencedBySelectionProxyDb,
 )
 from gramps.gen.user import User
+from werkzeug.exceptions import HTTPException
 
 from ..const import DISABLED_EXPORTERS
+from .export_proxy import PlaceSelectionProxyDb, limit_bookmarks
+from .resources.filters import abort_on_rule_errors, build_filter, load_filter_parms
+from .resources.object_query import RecordingEnv
 from .resources.util import truncate_import_report
 from .snapshot import consistent_read
 from .util import UserTaskProgress, abort_with_message, get_locale_for_language
@@ -68,6 +73,19 @@ GEDCOM7_EXPORTER = {
     "extension": GEDCOM7_EXTENSION,
     "module": "gramps_gedcom7",
 }
+
+# The export's filters that can also be given as a filter in the request,
+# `<name>_rules`: the namespace of each, and the ExportOptions attribute
+# that holds it
+EXPORT_RULES = {
+    "person": ("Person", "pfilter"),
+    "event": ("Event", "efilter"),
+    "note": ("Note", "nfilter"),
+    "place": ("Place", "place_filter"),
+}
+
+# What selects or keeps people and events, which place_rules leaves out
+_NOT_WITH_PLACE_RULES = ("person", "person_rules", "event", "event_rules", "reference")
 
 # mimetypes.init()
 
@@ -93,6 +111,7 @@ class ExportOptions:
         self.pfilter = None
         self.efilter = None
         self.nfilter = None
+        self.place_filter = None
         self.compression = 1
         # Referenced by the csv export plugin
         self.include_individuals = 1
@@ -168,7 +187,11 @@ class ExportOptions:
         self.proxy_dbase.clear()
         for proxy_name in self.proxy_order.split(","):
             dbase = self.apply_proxy(proxy_name, dbase)
-        return dbase
+        # not part of the proxy order: it decides which records there are, so
+        # a sequence that doesn't name it must not export everything
+        if self.place_filter is not None:
+            dbase = PlaceSelectionProxyDb(dbase, self.place_filter)
+        return limit_bookmarks(dbase)
 
     def apply_proxy(self, proxy_name, dbase):
         """Apply the named proxy to the database and return."""
@@ -231,6 +254,84 @@ def get_exporters(extension: str | None = None):
     return exporters
 
 
+def _load_export_env(args: Dict) -> RecordingEnv | None:
+    """Return the request's `env`, the values for `Env.NAME`s in the GOQL of
+    `<name>_rules`, as a JSON object of names to values; aborts with 400 or
+    422 if it isn't one."""
+    raw = args.get("env")
+    if raw is None:
+        return None
+    try:
+        env = json.loads(raw)
+    except json.JSONDecodeError:
+        abort_with_message(
+            400,
+            "Error decoding JSON",
+            extra={"messages": {"query": {"env": ["Not valid JSON."]}}},
+        )
+    if not isinstance(env, dict):
+        abort_with_message(
+            422,
+            "'env' must be a JSON object",
+            extra={"messages": {"query": {"env": ["Not a JSON object."]}}},
+        )
+    return RecordingEnv(env)
+
+
+def load_export_rules(
+    args: Dict,
+) -> tuple[dict[str, dict[str, Any]], Mapping[str, Any] | None]:
+    """Return the filters sent as `<name>_rules`, parsed and validated, by
+    name, and the `env` their GOQL uses; aborts with 400 or 422 if any is
+    invalid, or if `env` is given and no filter uses it.
+
+    Called in the request before an export job is queued, so that errors
+    reach the client, and again when the job builds its options.
+    """
+    env = _load_export_env(args)
+    loaded = {}
+    for name, (namespace, _attribute) in EXPORT_RULES.items():
+        rules = args.get(f"{name}_rules")
+        if rules is None:
+            continue
+        if args.get(name) is not None:
+            abort_with_message(
+                422,
+                f"Use either {name} or {name}_rules, not both",
+                extra={
+                    "messages": {"query": {f"{name}_rules": [f"Also given: {name}"]}}
+                },
+            )
+        loaded[name] = load_filter_parms(
+            rules, namespace, ("query", f"{name}_rules"), flat=True, env=env
+        )
+    if "place" in loaded:
+        for name in _NOT_WITH_PLACE_RULES:
+            if args.get(name):
+                abort_with_message(
+                    422,
+                    f"place_rules cannot be combined with {name}",
+                    extra={
+                        "messages": {"query": {"place_rules": [f"Also given: {name}"]}}
+                    },
+                )
+    if env and not env.used:
+        # ignoring it would export more than the client asked for
+        abort_with_message(
+            422,
+            "'env' is only used by Env.NAME references in person_rules, "
+            "event_rules, note_rules or place_rules, but none uses it",
+            extra={"messages": {"query": {"env": ["Not used by any filter."]}}},
+        )
+    return loaded, env
+
+
+def check_export_rules(args: Dict) -> None:
+    """Abort with 400 or 422 if any `<name>_rules` in `args`, or `env`, is
+    invalid."""
+    load_export_rules(args)
+
+
 def prepare_options(db_handle: DbReadBase, args: Dict):
     """Prepare the export options."""
     options = ExportOptions()
@@ -275,6 +376,16 @@ def prepare_options(db_handle: DbReadBase, args: Dict):
             options.set_note_filter(args["note"])
         except ValueError as exc:
             abort_with_message(422, str(exc))
+    loaded, env = load_export_rules(args)
+    for name, filter_parms in loaded.items():
+        namespace, attribute = EXPORT_RULES[name]
+        path = ("query", f"{name}_rules")
+        export_filter = abort_on_rule_errors(
+            build_filter(filter_parms, namespace, path, env=env),
+            f"Filter {name}_rules could not be evaluated",
+            path,
+        )
+        setattr(options, attribute, export_filter)
     try:
         options.set_proxy_order(args["sequence"])
     except ValueError as exc:
@@ -363,6 +474,9 @@ def run_gedcom7_export(
             abort_with_message(422, f"The family tree cannot be exported: {e}")
         current_app.logger.exception("GEDCOM 7 export produced an invalid file")
         abort_with_message(500, f"Export failed: {e}")
+    except HTTPException:
+        # e.g. a filter from the request that can't be evaluated: a 422
+        raise
     except Exception as e:
         current_app.logger.exception("GEDCOM 7 export failed")
         abort_with_message(500, f"Export failed: {e}")
