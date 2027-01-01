@@ -22,6 +22,8 @@
 import pytest
 from unittest.mock import MagicMock, patch
 
+from flask import Flask
+
 from gramps_webapi.auth.const import (
     ROLE_ADMIN,
     ROLE_CONTRIBUTOR,
@@ -970,6 +972,59 @@ class TestInitOidc:
 
         # Should register all three providers
         assert mock_oauth.register.call_count == 3
+
+    @pytest.mark.parametrize(
+        "provider_id,config,metadata_url,issuer",
+        [
+            (
+                PROVIDER_CUSTOM,
+                {
+                    "OIDC_CLIENT_ID": "c-id",
+                    "OIDC_ISSUER": "https://auth.example.com/o/gramps/",
+                },
+                "https://auth.example.com/o/gramps/.well-known/openid-configuration",
+                "https://auth.example.com/o/gramps/",
+            ),
+            (
+                PROVIDER_CUSTOM,
+                {
+                    "OIDC_CLIENT_ID": "c-id",
+                    "OIDC_ISSUER": "https://auth.example.com/o/gramps",
+                },
+                "https://auth.example.com/o/gramps/.well-known/openid-configuration",
+                "https://auth.example.com/o/gramps",
+            ),
+            (
+                "microsoft",
+                {
+                    "OIDC_MICROSOFT_CLIENT_ID": "ms-id",
+                    "OIDC_MICROSOFT_CLIENT_SECRET": "ms-secret",
+                },
+                "https://login.microsoftonline.com/common/v2.0"
+                "/.well-known/openid-configuration",
+                "https://login.microsoftonline.com/{tenantid}/v2.0",
+            ),
+        ],
+    )
+    def test_discovery_document_is_accepted(
+        self, provider_id, config, metadata_url, issuer
+    ):
+        """Authlib must accept the issuer in the provider's discovery document."""
+        app = Flask(__name__)
+        app.config.update(OIDC_ENABLED=True, **config)
+        response = MagicMock()
+        response.json.return_value = {"issuer": issuer}
+
+        with patch(
+            "authlib.integrations.requests_client.OAuth2Session.request",
+            return_value=response,
+        ) as mock_request:
+            oauth = init_oidc(app)
+            client = oauth.create_client(f"gramps_{provider_id}")
+            metadata = client.load_server_metadata()
+
+        assert metadata["issuer"] == issuer
+        assert {call.args[1] for call in mock_request.call_args_list} == {metadata_url}
 
 
 def _pkce_client(discovery=None, error=None):

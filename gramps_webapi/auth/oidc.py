@@ -65,6 +65,8 @@ PROVIDER_CUSTOM = "custom"
 #
 #   relax_issuer: do not require the ID token `iss` claim to match the issuer
 #                 advertised in the discovery document.
+#   metadata_issuer: the issuer advertised in the discovery document, if the
+#                 discovery URL is not built from it. Authlib requires it then.
 #
 # The value type is Any because entries hold both strings and flags; without
 # the annotation mypy joins the differently shaped entries down to `object`.
@@ -88,6 +90,8 @@ BUILTIN_PROVIDERS: dict[str, dict[str, Any]] = {
         # one. Deployments pinned to a single tenant should configure the
         # tenant-specific issuer via the `custom` provider instead.
         "relax_issuer": True,
+        # The discovery document has this literal placeholder as its issuer.
+        "metadata_issuer": "https://login.microsoftonline.com/{tenantid}/v2.0",
     },
 }
 
@@ -479,9 +483,15 @@ def init_oidc(app):
         # Use explicit config URL if provided, otherwise construct from issuer
         server_metadata_url = provider_config.get("openid_config_url")
         if not server_metadata_url:
+            # The issuer may end with a slash, which is not part of the URL
             server_metadata_url = (
-                f"{provider_config['issuer']}/.well-known/openid-configuration"
+                f"{provider_config['issuer'].rstrip('/')}"
+                "/.well-known/openid-configuration"
             )
+
+        register_kwargs = {}
+        if provider_config.get("metadata_issuer"):
+            register_kwargs["issuer"] = provider_config["metadata_issuer"]
 
         try:
             client = oauth.register(
@@ -490,6 +500,7 @@ def init_oidc(app):
                 client_secret=provider_config["client_secret"],
                 server_metadata_url=server_metadata_url,
                 client_kwargs={"scope": provider_config["scopes"]},
+                **register_kwargs,
             )
         except Exception as e:  # pylint: disable=broad-except
             logger.error(f"Failed to register OIDC provider '{provider_id}': {e}")

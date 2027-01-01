@@ -649,8 +649,14 @@ class OIDCCallbackResource(Resource):
             # validated against the configured providers list and mapped to a
             # preconfigured client before reaching this code.
             if provider_config.get("relax_issuer"):
+                # Without `validate`, Authlib adds its own check of the issuer.
                 token = oidc_client.authorize_access_token(
-                    claims_options={"iss": {"essential": False}}
+                    claims_options={
+                        "iss": {
+                            "essential": False,
+                            "validate": lambda claims, value: True,
+                        }
+                    }
                 )
             else:
                 token = oidc_client.authorize_access_token()
