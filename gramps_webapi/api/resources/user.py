@@ -21,6 +21,7 @@
 """User administration resources."""
 
 import datetime
+import logging
 from gettext import NullTranslations
 from typing import Callable, Optional, Tuple
 
@@ -111,6 +112,8 @@ from . import LimitedScopeProtectedResource, ProtectedResource, Resource
 from .schemas import RegistrationConfigSchema, UserSchema
 from .token import get_tokens, get_tree_id_and_permissions
 
+_LOG = logging.getLogger(__name__)
+
 
 def is_own_user(user_id) -> bool:
     """Check whether a user GUID is the one the request's token was issued for."""
@@ -187,8 +190,20 @@ def abort_if_local_auth_disabled() -> None:
 def _existing_handles(tree: str | None, handles: set[str]) -> set[str]:
     """Return those of the person handles that exist in a tree.
 
-    People the caller can't see count as missing.
+    People the caller can't see count as missing, and so do all people of a
+    tree that can't be read.
     """
+    try:
+        return _find_handles(tree, handles)
+    except Exception as exc:  # pylint: disable=broad-except
+        # User details don't depend on the tree, so one tree that e.g. needs a
+        # schema upgrade must not make the users of all trees unavailable.
+        _LOG.warning("Could not check person links in tree %s: %r", tree, exc)
+        return set()
+
+
+def _find_handles(tree: str | None, handles: set[str]) -> set[str]:
+    """Look up person handles in a tree, failing if it can't be read."""
     if not handles or not tree or not tree_exists(tree):
         return set()
     if tree == get_tree_from_jwt():
@@ -211,7 +226,8 @@ def check_person_links(user_details: list[dict]) -> None:
     """Set links to people who no longer exist, or are hidden, to None.
 
     The link is only checked when read: people can be deleted or merged away
-    outside of this API, e.g. in Gramps Desktop.
+    outside of this API, e.g. in Gramps Desktop. Links into a tree that can't
+    be read are None as well, as they can't be checked.
     """
 
     def tree_of(details: dict) -> str | None:
@@ -299,6 +315,15 @@ class UsersListArgsSchema(Schema):
         validate=validate.Range(min=1),
         metadata={"description": "Number of users per page when pagination is active."},
     )
+    check_person_links = fields.Boolean(
+        load_default=True,
+        metadata={
+            "description": "Whether to check that the people linked to users"
+            " exist, which opens the database of every tree with a linked user"
+            " in the result. If false, `person_handle` is left out of the"
+            " response."
+        },
+    )
 
 
 class UsersResource(ProtectedResource):
@@ -342,7 +367,12 @@ class UsersResource(ProtectedResource):
             include_guid=True,
             include_oidc_accounts=include_oidc,
         )
-        check_person_links(details)
+        if args["check_person_links"]:
+            check_person_links(details)
+        else:
+            # never return an unchecked link: the person may be gone or hidden
+            for user in details:
+                del user["person_handle"]
 
         res = jsonify(details)
         res.headers.add("X-Total-Count", str(total_count))
