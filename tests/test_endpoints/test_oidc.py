@@ -19,15 +19,38 @@
 
 """Tests for the OIDC API endpoints."""
 
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
-from flask import redirect
+from authlib.integrations.flask_client import OAuth
+from flask import Flask, redirect
+from joserfc import jwt
+from joserfc.jwk import RSAKey
 
 from gramps_webapi.api.cache import persistent_cache
 
 from . import BASE_URL, get_single_tree_test_client, get_test_client
+
+
+def _parse_id_token(iss, metadata_issuer, claims_options):
+    """Have Authlib validate a signed ID token with these claims options."""
+    key = RSAKey.generate_key(2048, {"kid": "key1"})
+    now = int(time.time())
+    claims = {"iss": iss, "sub": "user123", "aud": "ms-id", "nonce": "n"}
+    id_token = jwt.encode(
+        {"alg": "RS256", "kid": "key1"}, {**claims, "iat": now, "exp": now + 60}, key
+    )
+    client = OAuth(Flask(__name__)).register(
+        "microsoft",
+        client_id="ms-id",
+        issuer=metadata_issuer,
+        jwks={"keys": [key.as_dict(private=False)]},
+    )
+    return client.parse_id_token(
+        {"id_token": id_token}, nonce="n", claims_options=claims_options
+    )
 
 
 class TestOIDCEndpoints(unittest.TestCase):
@@ -551,9 +574,15 @@ class TestOIDCEndpoints(unittest.TestCase):
 
                 # Verify authorize_access_token was called with claims_options
                 # to skip issuer validation
-                mock_oidc_client.authorize_access_token.assert_called_once_with(
-                    claims_options={"iss": {"essential": False}}
+                mock_oidc_client.authorize_access_token.assert_called_once()
+                kwargs = mock_oidc_client.authorize_access_token.call_args.kwargs
+                issuer = "https://login.microsoftonline.com/1234/v2.0"
+                userinfo = _parse_id_token(
+                    issuer,
+                    "https://login.microsoftonline.com/{tenantid}/v2.0",
+                    kwargs["claims_options"],
                 )
+                self.assertEqual(userinfo["iss"], issuer)
 
     @patch("gramps_webapi.api.resources.oidc.is_oidc_enabled", return_value=True)
     @patch(
