@@ -119,26 +119,53 @@ def get_tree_ids() -> List[str]:
     return [os.path.basename(details[1]) for details in tree_details]
 
 
-class TreeCreateBodyArgs(Schema):
+# quotas that can be set for a tree
+TREE_QUOTAS = ("quota_media", "quota_people", "quota_ai")
+
+
+class TreeDetailsBodyArgs(Schema):
+    """Body arguments shared by creating and modifying a tree."""
+
+    quota_media = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Maximum total size in bytes for media objects,"
+            " or null for no limit."
+        },
+    )
+    quota_people = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Maximum number of people allowed in the tree,"
+            " or null for no limit."
+        },
+    )
+    quota_ai = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Maximum AI usage of the tree, or null for no limit."
+            " Compared with `usage_ai`, which is never reset."
+        },
+    )
+    min_role_ai = fields.Integer(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "Minimum user role level required to use the AI chat"
+            " endpoint, or null to disable it for everyone."
+        },
+    )
+
+
+class TreeCreateBodyArgs(TreeDetailsBodyArgs):
     """Body arguments for POST /trees/."""
 
     name = fields.Str(
         required=True,
         metadata={"description": "The name of the tree."},
-    )
-    quota_media = fields.Integer(
-        required=False,
-        metadata={"description": "Maximum total size in bytes for media objects."},
-    )
-    quota_people = fields.Integer(
-        required=False,
-        metadata={"description": "Maximum number of people allowed in the tree."},
-    )
-    min_role_ai = fields.Integer(
-        required=False,
-        metadata={
-            "description": "Minimum user role level required to use the AI chat endpoint."
-        },
     )
 
 
@@ -174,37 +201,18 @@ class TreesResource(ProtectedResource):
             create_backend=backend,
             ignore_lock=current_app.config["IGNORE_DB_LOCK"],
         )
-        if args.get("quota_media") or args.get("quota_people"):
-            set_tree_details(
-                tree=tree_id,
-                quota_media=args.get("quota_media"),
-                quota_people=args.get("quota_people"),
-                min_role_ai=args.get("min_role_ai"),
-            )
+        details = {key: val for key, val in args.items() if key != "name"}
+        set_tree_details(tree=tree_id, **details)
         return get_tree_details(tree_id), 201
 
 
-class TreeUpdateBodyArgs(Schema):
+class TreeUpdateBodyArgs(TreeDetailsBodyArgs):
     """Body arguments for PUT /trees/<tree_id>/."""
 
     name = fields.Str(
         required=False,
         load_default=None,
         metadata={"description": "The name of the tree."},
-    )
-    quota_media = fields.Integer(
-        required=False,
-        metadata={"description": "Maximum total size in bytes for media objects."},
-    )
-    quota_people = fields.Integer(
-        required=False,
-        metadata={"description": "Maximum number of people allowed in the tree."},
-    )
-    min_role_ai = fields.Integer(
-        required=False,
-        metadata={
-            "description": "Minimum user role level required to use the AI chat endpoint."
-        },
     )
 
 
@@ -263,22 +271,15 @@ class TreeResource(ProtectedResource):
             except ValueError as e:
                 abort_with_message(422, str(e))
             rv.update({"old_name": old_name, "new_name": new_name})
-        if args.get("quota_media") is not None or args.get("quota_people") is not None:
+        # null is a valid new value, so check for the key rather than the value
+        quotas = {key: args[key] for key in TREE_QUOTAS if key in args}
+        if quotas:
             require_permissions([PERM_EDIT_TREE_QUOTA])
-            set_tree_details(
-                tree=tree_id,
-                quota_media=args.get("quota_media"),
-                quota_people=args.get("quota_people"),
-            )
-            for quota in ["quota_media", "quota_people"]:
-                if args.get(quota) is not None:
-                    rv.update({quota: args[quota]})
-        if args.get("min_role_ai") is not None:
+            set_tree_details(tree=tree_id, **quotas)
+            rv.update(quotas)
+        if "min_role_ai" in args:
             require_permissions([PERM_EDIT_TREE_MIN_ROLE_AI])
-            set_tree_details(
-                tree=tree_id,
-                min_role_ai=args.get("min_role_ai"),
-            )
+            set_tree_details(tree=tree_id, min_role_ai=args["min_role_ai"])
             rv.update({"min_role_ai": args["min_role_ai"]})
         return rv
 

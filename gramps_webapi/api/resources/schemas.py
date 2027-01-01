@@ -3472,11 +3472,24 @@ class TreeSchema(_Base):
         allow_none=True,
         metadata={"description": "Maximum number of people allowed in the tree."},
     )
+    quota_ai = fields.Int(
+        allow_none=True,
+        metadata={"description": "Maximum AI usage of the tree."},
+    )
     usage_media = fields.Int(
+        allow_none=True,
         metadata={"description": "Current total size of media objects in bytes."},
     )
     usage_people = fields.Int(
+        allow_none=True,
         metadata={"description": "Current number of people in the tree."},
+    )
+    usage_ai = fields.Int(
+        allow_none=True,
+        metadata={
+            "description": "AI usage of the tree so far: one unit per chat message"
+            " and attached image. Never reset."
+        },
     )
     enabled = fields.Bool(
         metadata={"description": "Whether the tree is enabled."},

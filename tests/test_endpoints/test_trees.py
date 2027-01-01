@@ -168,6 +168,76 @@ class TestTrees(unittest.TestCase):
         assert rv.json["quota_people"] is None
         assert rv.json["enabled"]
 
+    def _headers(self, name):
+        rv = self.client.post(
+            BASE_URL + "/token/", json={"username": name, "password": "123"}
+        )
+        return {"Authorization": f"Bearer {rv.json['access_token']}"}
+
+    def test_post_tree_details(self):
+        headers = self._headers("admin")
+        for details in (
+            {"min_role_ai": ROLE_OWNER},
+            {"quota_ai": 10},
+            # zero is a limit, not a missing one
+            {"quota_people": 0},
+            {"quota_media": 0, "quota_people": None},
+        ):
+            with self.subTest(details=details):
+                rv = self.client.post(
+                    BASE_URL + "/trees/",
+                    headers=headers,
+                    json={"name": "some name", **details},
+                )
+                assert rv.status_code == 201
+                rv = self.client.get(
+                    BASE_URL + f"/trees/{rv.json['id']}", headers=headers
+                )
+                expected = {
+                    "quota_media": None,
+                    "quota_people": None,
+                    "quota_ai": None,
+                    "min_role_ai": None,
+                    **details,
+                }
+                assert {key: rv.json[key] for key in expected} == expected
+
+    def test_put_tree_details(self):
+        headers = self._headers("admin")
+        url = BASE_URL + f"/trees/{self.tree}"
+        details = {
+            "quota_media": 1000,
+            "quota_people": 100,
+            "quota_ai": 10,
+            "min_role_ai": ROLE_OWNER,
+        }
+        rv = self.client.put(url, headers=headers, json=details)
+        assert rv.status_code == 200
+        assert rv.json == details
+        # null removes a single detail and leaves the others alone
+        for key in list(details):
+            with self.subTest(key=key):
+                rv = self.client.put(url, headers=headers, json={key: None})
+                assert rv.status_code == 200
+                assert rv.json == {key: None}
+                details[key] = None
+                rv = self.client.get(url, headers=headers)
+                assert {key: rv.json[key] for key in details} == details
+
+    def test_put_tree_quota_owner_forbidden(self):
+        url = BASE_URL + f"/trees/{self.tree}"
+        admin = self._headers("admin")
+        quotas = {"quota_media": 1000, "quota_people": 100, "quota_ai": 10}
+        assert self.client.put(url, headers=admin, json=quotas).status_code == 200
+        owner = self._headers("owner")
+        for key in quotas:
+            for value in (None, 1000000):
+                with self.subTest(key=key, value=value):
+                    rv = self.client.put(url, headers=owner, json={key: value})
+                    assert rv.status_code == 403
+        rv = self.client.get(url, headers=admin)
+        assert {key: rv.json[key] for key in quotas} == quotas
+
     def test_rename_tree(self):
         rv = self.client.post(
             BASE_URL + "/token/", json={"username": "admin", "password": "123"}
