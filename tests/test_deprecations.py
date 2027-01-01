@@ -1,7 +1,14 @@
 """Tests for the detection of deprecated configuration options."""
 
+import logging
+
+import pytest
+
 from gramps_webapi.api.deprecations import check_deprecations
+from gramps_webapi.app import create_app
+from gramps_webapi.auth import config_set, user_db
 from gramps_webapi.config import DefaultConfig
+from gramps_webapi.const import TREE_MULTI
 
 DEFAULTS = {
     key: getattr(DefaultConfig, key) for key in dir(DefaultConfig) if key.isupper()
@@ -28,9 +35,20 @@ def test_prefixed_env_var_is_not_flagged():
     assert check_deprecations(DEFAULTS, environ={"GRAMPSWEB_TREE": "My Tree"}) == []
 
 
-def test_unprefixed_env_var_is_not_flagged_if_overridden():
-    """A leftover unprefixed variable has no effect if the prefixed one is set."""
-    environ = {"TREE": "Old Tree", "GRAMPSWEB_TREE": "My Tree"}
+def test_ignored_unprefixed_env_var_is_flagged():
+    """The prefixed variable wins, so the admin is told that theirs is unused."""
+    environ = {"SECRET_KEY": "s3cret-old", "GRAMPSWEB_SECRET_KEY": "s3cret-new"}
+    deprecations = check_deprecations(DEFAULTS, environ=environ)
+    assert [d["option"] for d in deprecations] == ["SECRET_KEY"]
+    assert "is ignored" in deprecations[0]["message"]
+    assert "s3cret" not in str(deprecations)
+    assert deprecations[0]["replacement"] == ""
+    assert deprecations[0]["removed_in"] == ""
+
+
+def test_unprefixed_env_var_is_not_flagged_if_values_match():
+    """Removing the unprefixed variable changes nothing."""
+    environ = {"TREE": "My Tree", "GRAMPSWEB_TREE": "My Tree"}
     assert check_deprecations(DEFAULTS, environ=environ) == []
 
 
@@ -47,6 +65,7 @@ def test_deprecations_do_not_disclose_config_values():
         **DEFAULTS,
         "SEARCH_INDEX_DIR": "/data/index",
         "DEFAULT_FROM_EMAIL": "gramps@example.com",
+        "EMAIL_USE_TLS": False,
     }
     environ = {"POSTGRES_PASSWORD": "s3cret"}
     for deprecation in check_deprecations(config, environ=environ):
@@ -55,38 +74,37 @@ def test_deprecations_do_not_disclose_config_values():
 
 
 def test_email_use_tls_only_flagged_if_email_configured():
-    assert check_deprecations(DEFAULTS, environ={}) == []
-    config = {**DEFAULTS, "DEFAULT_FROM_EMAIL": "gramps@example.com"}
-    assert [d["option"] for d in check_deprecations(config, environ={})] == [
-        "EMAIL_USE_TLS"
-    ]
+    config = {**DEFAULTS, "EMAIL_USE_TLS": False}
+    assert check_deprecations(config, environ={}) == []
+    config["DEFAULT_FROM_EMAIL"] = "gramps@example.com"
+    deprecations = check_deprecations(config, environ={})
+    assert [d["option"] for d in deprecations] == ["EMAIL_USE_TLS"]
+    assert deprecations[0]["replacement"] == "EMAIL_USE_STARTTLS"
 
 
-def test_email_use_tls_replacement_depends_on_its_value():
-    """`EMAIL_USE_TLS` means implicit TLS, its absence STARTTLS - see #942."""
+def test_email_use_tls_not_flagged_if_true():
+    """Implicit TLS stays the default, so there is nothing to change."""
     config = {**DEFAULTS, "DEFAULT_FROM_EMAIL": "gramps@example.com"}
     assert DefaultConfig.EMAIL_USE_TLS is True
-    assert check_deprecations(config, environ={})[0]["replacement"] == "EMAIL_USE_SSL"
-    config["EMAIL_USE_TLS"] = False
-    assert (
-        check_deprecations(config, environ={})[0]["replacement"] == "EMAIL_USE_STARTTLS"
-    )
+    assert check_deprecations(config, environ={}) == []
 
 
-def test_email_use_tls_not_flagged_if_ssl_configured():
+def test_email_use_tls_not_flagged_if_replacement_configured():
     """Setting one of the replacement options is enough to not be flagged."""
     config = {
         **DEFAULTS,
         "DEFAULT_FROM_EMAIL": "gramps@example.com",
-        "EMAIL_USE_SSL": True,
+        "EMAIL_USE_TLS": False,
+        "EMAIL_USE_STARTTLS": True,
     }
     assert check_deprecations(config, environ={}) == []
 
 
 def test_email_use_tls_flagged_if_sender_stored_in_db():
     """The sender address can be stored in the database rather than the config."""
+    config = {**DEFAULTS, "EMAIL_USE_TLS": False}
     stored = {"DEFAULT_FROM_EMAIL": "gramps@example.com"}
-    deprecations = check_deprecations(DEFAULTS, environ={}, get_option=stored.get)
+    deprecations = check_deprecations(config, environ={}, get_option=stored.get)
     assert [d["option"] for d in deprecations] == ["EMAIL_USE_TLS"]
 
 
@@ -118,5 +136,42 @@ def test_missing_task_queue_flagged():
 def test_postgresql_tree_backend_flagged():
     deprecations = check_deprecations(DEFAULTS, environ={}, tree_backend="postgresql")
     assert [d["option"] for d in deprecations] == ["PostgreSQL"]
+    # no release is scheduled for the removal
+    assert deprecations[0]["removed_in"] == ""
     for backend in ["sqlite", "sharedpostgresql"]:
         assert check_deprecations(DEFAULTS, environ={}, tree_backend=backend) == []
+
+
+@pytest.fixture(name="app_config")
+def fixture_app_config(tmp_path):
+    """Config of a multi-tree app whose user database does not exist yet."""
+    return {
+        "TREE": TREE_MULTI,
+        "SECRET_KEY": "test",
+        "USER_DB_URI": f"sqlite:///{tmp_path}/users.sqlite",
+        "MEDIA_PREFIX_TREE": True,
+        "CELERY_CONFIG": {"broker_url": "memory://"},
+    }
+
+
+def test_options_stored_in_db_are_logged_at_startup(app_config, caplog):
+    """Logged by name only, and without leaving a connection to forked workers."""
+    app = create_app(app_config, config_from_env=False)
+    with app.app_context():
+        user_db.create_all()
+        config_set("EMAIL_HOST_PASSWORD", "s3cret")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        app = create_app(app_config, config_from_env=False)
+    assert "Storing the `EMAIL_HOST_PASSWORD` config option" in caplog.text
+    assert "removed in Gramps Web API 4.0.0" in caplog.text
+    assert "s3cret" not in caplog.text
+    with app.app_context():
+        assert user_db.engine.pool.checkedin() == 0
+
+
+def test_startup_without_user_db_tables(app_config, caplog):
+    """`user migrate` creates the app before the tables exist."""
+    with caplog.at_level(logging.WARNING):
+        create_app(app_config, config_from_env=False)
+    assert "config option" not in caplog.text

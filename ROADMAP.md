@@ -20,26 +20,30 @@ and API parameters are then still accepted but ignored.
 | 3.27.x | current | 6.0 | none, but a user database migration |
 | 3.28.0 | January 2027 | 6.0 | none |
 | 3.x | as needed | 6.0 | none |
-| 4.0.0 | TBD | 6.1 | multi-tree by default, removals below |
+| 4.0.0 | TBD | 6.1 | removals below |
 | 5.0.0 | TBD | 6.2 | TBD |
 
 ## Breaking in 4.0
 
 > Note: Depending on the (unknown) release date of Gramps 6.1, these breaking changes may be moved to 5.0 instead.
 
-Multi-tree mode becomes the default and single-tree mode goes away
-([#885](https://github.com/gramps-project/gramps-web-api/issues/885)).
-
 | Removed | Replacement |
 |---|---|
 | Unprefixed env vars (`TREE`, `SECRET_KEY`, …) | `GRAMPSWEB_*` |
 | `SEARCH_INDEX_DIR` | `SEARCH_INDEX_DB_URI` |
-| `EMAIL_USE_TLS` | `EMAIL_USE_SSL` / `EMAIL_USE_STARTTLS` |
+| `EMAIL_USE_TLS` | `EMAIL_USE_SSL` / `EMAIL_USE_STARTTLS`; implicit TLS remains the default |
 | `GET /api/token/create_owner/` | `POST` on same endpoint |
-| `tree` arg on `GET /api/oidc/login/` | Tree selection after login |
-
-Support for the `PostgreSQL` backend will be dropped in 4.0, because it is not compatible with multi-tree mode. Note that both the `SharedPostgreSQL` and `SQLite` backends will continue to be fully supported.
 
 A Celery task queue becomes mandatory in production: the server will refuse to start under Gunicorn if `CELERY_CONFIG` is not set. Running without Celery is already unsupported except for development, where it will remain possible with `python -m gramps_webapi run`.
 
 Configuration via the database is removed in 4.0, so that all configuration is in env vars or config files. The `config` table will be dropped, and the `config` API endpoints will return 404.
+
+## Single-tree mode
+
+Multi-tree mode becomes the default for new installations in 4.0
+([#885](https://github.com/gramps-project/gramps-web-api/issues/885)).
+Existing single-tree deployments keep working without changes for now.
+
+The `PostgreSQL` backend is deprecated, because it is not compatible with multi-tree mode,
+but remains available for now. Both the `SharedPostgreSQL` and `SQLite` backends will
+continue to be fully supported.
