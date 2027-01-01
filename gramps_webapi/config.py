@@ -125,6 +125,7 @@ class DefaultConfig(object):
     OIDC_CLIENT_SECRET = ""
     OIDC_ENABLED = False
     OIDC_DISABLE_LOCAL_AUTH = False
+    OIDC_DISABLE_REGISTRATION = False  # only linked identities can sign in
     OIDC_AUTO_REDIRECT = False
     OIDC_USERNAME_CLAIM = "preferred_username"
     OIDC_NAME = "OIDC"

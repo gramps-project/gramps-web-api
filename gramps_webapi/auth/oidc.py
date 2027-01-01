@@ -316,7 +316,8 @@ def create_or_update_oidc_user(
     1. Extract sub claim from ID token (this is the unique, non-reassignable identifier)
     2. Look up oidc_accounts table for (provider_id, subject_id) pair
     3. If found: Log in existing user and update last login
-    4. If not found: Create new user account and store new oidc_accounts entry
+    4. If not found: Create new user account and store new oidc_accounts entry,
+       unless OIDC_DISABLE_REGISTRATION is set
 
     Args:
         userinfo: User information from OIDC provider
@@ -384,6 +385,11 @@ def create_or_update_oidc_user(
         return existing_user_id
 
     # Step 2: Create new user account (email linking removed for security)
+    if current_app.config.get("OIDC_DISABLE_REGISTRATION"):
+        raise ValueError(
+            "No account is linked to this identity. Sign in to your account"
+            " another way and link it, or ask an administrator."
+        )
 
     # In a multi-tree setup a new account must belong to a tree, and only the
     # login request can say which one (e.g. from a tree's registration link).

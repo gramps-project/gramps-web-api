@@ -158,6 +158,17 @@ def create_app(config: Optional[Dict[str, Any]] = None, config_from_env: bool = 
         if not app.config.get(option):
             raise ValueError(f"{option} must be specified")
 
+    # together they would leave no way for a new user to sign in
+    if (
+        app.config.get("OIDC_ENABLED")
+        and app.config.get("OIDC_DISABLE_LOCAL_AUTH")
+        and app.config.get("OIDC_DISABLE_REGISTRATION")
+    ):
+        raise ValueError(
+            "OIDC_DISABLE_LOCAL_AUTH and OIDC_DISABLE_REGISTRATION"
+            " cannot be used together"
+        )
+
     # trust X-Forwarded-For from this many reverse proxies, so that
     # request.remote_addr (used e.g. as rate limiting key) is the client's IP;
     # x_proto defaults to 1 in ProxyFix, so disable it explicitly
