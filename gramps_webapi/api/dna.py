@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import itertools
 import re
 from collections.abc import Callable
@@ -41,6 +42,14 @@ def get_delimiter(rows: list[str]) -> str:
     if rows[0].count(";") >= 3:
         return ";"
     raise ValueError("Could not determine delimiter.")
+
+
+def split_row(row: str, delimiter: str) -> list[str]:
+    """Split a row of a CSV-like table into its fields, removing quotes.
+
+    Quoted fields may contain the delimiter, e.g. in names or numbers.
+    """
+    return next(csv.reader([row], delimiter=delimiter, skipinitialspace=True), [])
 
 
 def is_numeric(value: str) -> bool:
@@ -95,7 +104,7 @@ def has_header(rows: list[str], delimiter: str) -> bool:
     header = rows[0]
     if len(header) < 4:
         return False
-    header_columns = header.split(delimiter)
+    header_columns = split_row(header, delimiter)
     if any(is_numeric(column) for column in header_columns):
         return False
     return True
@@ -239,29 +248,31 @@ def transpose_jagged_nested_list(
 
 def parse_raw_dna_match_string(raw_string: str) -> list[MatchSegment]:
     """Parse a raw DNA match string."""
-    rows = raw_string.strip().split("\n")
+    rows = raw_string.strip().splitlines()
+    if not rows:
+        return []
     try:
         delimiter = get_delimiter(rows)
     except ValueError:
         return []
     header: list[str] | None
     if has_header(rows, delimiter):
-        header = rows[0].split(delimiter)
+        header = split_row(rows[0], delimiter)
         rows = rows[1:]
     else:
         header = None
-    data = [row.split(delimiter) for row in rows]
+    data = [split_row(row, delimiter) for row in rows]
     data_columns = transpose_jagged_nested_list(data)
     try:
         order = get_order(header, data_columns=data_columns)
     except ValueError:
         return []
     segments = []
-    for row in rows:
-        if row.strip() == "":
+    for fields in data:
+        if not any(field.strip() for field in fields):
             continue
         try:
-            match_segment = process_row(fields=row.split(delimiter), order=order)
+            match_segment = process_row(fields=fields, order=order)
         except (ValueError, TypeError):
             continue
         if match_segment:
