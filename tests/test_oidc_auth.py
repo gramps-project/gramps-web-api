@@ -22,6 +22,7 @@
 import pytest
 from unittest.mock import MagicMock, patch
 
+from gramps_webapi.app import create_app
 from gramps_webapi.auth.const import (
     ROLE_ADMIN,
     ROLE_CONTRIBUTOR,
@@ -842,6 +843,53 @@ class TestCreateOrUpdateOidcUser:
         mock_add_user.assert_not_called()
         mock_create_oidc.assert_not_called()
 
+    @patch("gramps_webapi.auth.oidc.get_oidc_account", return_value=None)
+    @patch("gramps_webapi.auth.oidc.add_user")
+    @patch("gramps_webapi.auth.oidc.create_oidc_account")
+    @patch("gramps_webapi.auth.oidc.get_provider_config")
+    def test_unknown_identity_refused_when_registration_disabled(
+        self, mock_get_config, mock_create_oidc, mock_add_user, mock_get_oidc
+    ):
+        """No account or association is created for an unlinked identity."""
+        mock_get_config.return_value = {"username_claim": "preferred_username"}
+        mock_app = MagicMock()
+        mock_app.config = {"OIDC_DISABLE_REGISTRATION": True}
+
+        with patch("gramps_webapi.auth.oidc.current_app", mock_app):
+            with patch(
+                "gramps_webapi.auth.oidc.get_role_from_claims",
+                return_value=ROLE_OWNER,
+            ):
+                with pytest.raises(ValueError, match="No account is linked"):
+                    create_or_update_oidc_user({"sub": "unknown"}, None, "custom")
+
+        mock_add_user.assert_not_called()
+        mock_create_oidc.assert_not_called()
+
+    @patch("gramps_webapi.auth.oidc.get_oidc_account", return_value="user-guid")
+    @patch("gramps_webapi.auth.oidc.get_name", return_value="existing")
+    @patch("gramps_webapi.auth.oidc.modify_user")
+    @patch("gramps_webapi.auth.oidc.get_provider_config")
+    def test_linked_identity_signs_in_when_registration_disabled(
+        self, mock_get_config, mock_modify_user, mock_get_name, mock_get_oidc
+    ):
+        """The setting only affects identities without an account."""
+        mock_get_config.return_value = {"username_claim": "preferred_username"}
+        mock_app = MagicMock()
+        mock_app.config = {"OIDC_DISABLE_REGISTRATION": True}
+
+        with patch("gramps_webapi.auth.oidc.current_app", mock_app):
+            with patch("gramps_webapi.api.util.get_tree_id_or_none", return_value=None):
+                with patch(
+                    "gramps_webapi.auth.oidc.get_role_from_claims",
+                    return_value=None,
+                ):
+                    result = create_or_update_oidc_user(
+                        {"sub": "known"}, None, "custom"
+                    )
+
+        assert result == "user-guid"
+
 
 class TestInitOidc:
     """Test cases for init_oidc function."""
@@ -1008,3 +1056,27 @@ def test_configure_pkce(pkce, discovery, error, expected):
         assert client.client_kwargs["code_challenge_method"] == "S256"
     else:
         assert "code_challenge_method" not in client.client_kwargs
+
+
+class TestOidcStartupCheck:
+    """Settings that would lock everyone out are refused at startup."""
+
+    @pytest.fixture
+    def config(self, tmp_path):
+        return {
+            "TREE": TREE_MULTI,
+            "SECRET_KEY": "test",
+            "USER_DB_URI": f"sqlite:///{tmp_path}/users.sqlite",
+            "MEDIA_PREFIX_TREE": True,
+            "CELERY_CONFIG": {"broker_url": "memory://"},
+            "OIDC_ENABLED": True,
+            "OIDC_DISABLE_REGISTRATION": True,
+        }
+
+    def test_without_local_auth_is_refused(self, config):
+        config["OIDC_DISABLE_LOCAL_AUTH"] = True
+        with pytest.raises(ValueError, match="cannot be used together"):
+            create_app(config, config_from_env=False)
+
+    def test_with_local_auth_starts(self, config):
+        create_app(config, config_from_env=False)
