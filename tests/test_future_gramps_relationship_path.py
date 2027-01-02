@@ -55,11 +55,11 @@ from gramps_webapi.future_gramps.relationship_path import (
 )
 from gramps.gen.types import FamilyHandle, PersonHandle
 
-from gramps_webapi.future_gramps.raw_data_many import apply_patch
+from gramps_webapi.future_gramps import apply_patches
 
 
 def setUpModule():
-    apply_patch()
+    apply_patches()
 
 
 M, F = Person.MALE, Person.FEMALE

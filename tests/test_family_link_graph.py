@@ -27,7 +27,7 @@ from gramps.gen.lib import ChildRefType
 from gramps.gen.relationship import get_relationship_calculator
 
 from gramps_webapi.api.access import AccessPolicy, RestrictedDb
-from gramps_webapi.future_gramps.raw_data_many import apply_patch
+from gramps_webapi.future_gramps import apply_patches
 from gramps_webapi.future_gramps.relationship_path import (
     FamilyLinkGraph,
     find_connections,
@@ -43,7 +43,7 @@ TREE_NAME = "example_family_link_graph"
 def db():
     """The example tree, with private canaries."""
     # the batch reads the graph uses, as the app adds them
-    apply_patch()
+    apply_patches()
     ExampleDbSQLite(name=TREE_NAME)
     database = open_database(TREE_NAME, force_unlock=True)
     _plant(database)
