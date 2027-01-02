@@ -51,6 +51,8 @@ class DefaultConfig(object):
     EMAIL_USE_SSL = None
     EMAIL_USE_STARTTLS = None
     DEFAULT_FROM_EMAIL = ""
+    # name of this service in the e-mails that welcome new users
+    APP_NAME = "Gramps Web"
     BASE_URL = "http://localhost/"
     # number of trusted reverse proxies setting X-Forwarded-For; only set this
     # if the app is reachable exclusively through them, else IPs can be spoofed

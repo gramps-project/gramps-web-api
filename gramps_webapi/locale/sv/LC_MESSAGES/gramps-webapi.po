@@ -81,8 +81,9 @@ msgid "Confirm your e-mail address"
 msgstr "Bekräfta din e-postadress"
 
 #: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
-msgid "Welcome to Gramps Web"
-msgstr "Välkommen till Gramps Web"
+#, python-format
+msgid "Welcome to %s"
+msgstr "Välkommen till %s"
 
 #: gramps_webapi/api/emails.py
 msgid ""
@@ -114,8 +115,8 @@ msgstr "Bekräfta e-post"
 
 #: gramps_webapi/api/emails.py
 #, python-format
-msgid "%s has created an account for you on Gramps Web."
-msgstr "%s har skapat ett konto åt dig på Gramps Web."
+msgid "%(inviter)s has created an account for you on %(app_name)s."
+msgstr "%(inviter)s har skapat ett konto åt dig på %(app_name)s."
 
 #: gramps_webapi/api/emails.py
 #, python-format

@@ -81,8 +81,9 @@ msgid "Confirm your e-mail address"
 msgstr "メールアドレスの確認"
 
 #: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
-msgid "Welcome to Gramps Web"
-msgstr "Gramps Webへようこそ"
+#, python-format
+msgid "Welcome to %s"
+msgstr "%sへようこそ"
 
 #: gramps_webapi/api/emails.py
 msgid ""
@@ -114,8 +115,8 @@ msgstr "メールアドレスを確認"
 
 #: gramps_webapi/api/emails.py
 #, python-format
-msgid "%s has created an account for you on Gramps Web."
-msgstr "%s さんが Gramps Web にあなたのアカウントを作成しました。"
+msgid "%(inviter)s has created an account for you on %(app_name)s."
+msgstr "%(inviter)s さんが %(app_name)s にあなたのアカウントを作成しました。"
 
 #: gramps_webapi/api/emails.py
 #, python-format

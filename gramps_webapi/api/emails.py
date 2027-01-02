@@ -77,14 +77,20 @@ def email_reset_pw(
 
 
 def email_confirm_email(
-    base_url: str, user_name: str, token: str, locale: str | None = None
+    base_url: str,
+    user_name: str,
+    token: str,
+    app_name: str,
+    locale: str | None = None,
 ):
     """Confirm e-mail address e-mail text."""
     url = f"""{base_url}/api/users/-/email/confirm/?jwt={token}"""
 
-    body = email_body_confirm_email(user_name=user_name, url=url, locale=locale)
+    body = email_body_confirm_email(
+        user_name=user_name, url=url, app_name=app_name, locale=locale
+    )
     body_html = email_htmlbody_confirm_email(
-        user_name=user_name, url=url, locale=locale
+        user_name=user_name, url=url, app_name=app_name, locale=locale
     )
     return (body, body_html)
 
@@ -95,16 +101,27 @@ def email_welcome(
     inviter: str,
     token: str,
     days: int,
+    app_name: str,
     locale: str | None = None,
 ):
     """Welcome e-mail text for a user created by somebody else."""
     # the same page as for a password reset
     url = f"""{base_url}/api/users/-/password/reset/?jwt={token}"""
     body = email_body_welcome(
-        user_name=user_name, inviter=inviter, url=url, days=days, locale=locale
+        user_name=user_name,
+        inviter=inviter,
+        url=url,
+        days=days,
+        app_name=app_name,
+        locale=locale,
     )
     body_html = email_htmlbody_welcome(
-        user_name=user_name, inviter=inviter, url=url, days=days, locale=locale
+        user_name=user_name,
+        inviter=inviter,
+        url=url,
+        days=days,
+        app_name=app_name,
+        locale=locale,
     )
     return (body, body_html)
 
@@ -223,11 +240,11 @@ def email_htmlbody_reset_pw(user_name: str, url: str, locale: str | None = None)
 
 
 def email_body_confirm_email(
-    user_name: str, url: str, locale: str | None = None
+    user_name: str, url: str, app_name: str, locale: str | None = None
 ) -> str:
     _ = get_translation(locale).gettext
     header = _("Confirm your e-mail address")
-    welcome = _("Welcome to Gramps Web")
+    welcome = _("Welcome to %s") % app_name
     greeting = _("Hi %s,") % user_name
     descLink = _(
         "Please click on the following link, or paste this into your browser "
@@ -250,11 +267,11 @@ def email_body_confirm_email(
 
 
 def email_htmlbody_confirm_email(
-    user_name: str, url: str, locale: str | None = None
+    user_name: str, url: str, app_name: str, locale: str | None = None
 ) -> str:
     _ = get_translation(locale).gettext
     header = _("Confirm your e-mail address")
-    welcome = _("Welcome to Gramps Web")
+    welcome = _("Welcome to %s") % app_name
     greeting = _("Hi %s,") % user_name
     descAction = _(
         "Thank you for registering! Please confirm your email address by clicking the button below:"
@@ -274,7 +291,7 @@ def email_htmlbody_confirm_email(
         </div>
     """ % {
         "url": url,
-        "welcome": welcome,
+        "welcome": escape(welcome),
         "greeting": greeting,
         "descAction": descAction,
         "buttonLabel": buttonLabel,
@@ -284,14 +301,15 @@ def email_htmlbody_confirm_email(
 
 
 def _welcome_texts(
-    user_name: str, inviter: str, days: int, locale: str | None
+    user_name: str, inviter: str, days: int, app_name: str, locale: str | None
 ) -> dict[str, str]:
     """Return the texts shared by both versions of the welcome e-mail."""
     translation = get_translation(locale)
     _ = translation.gettext
     return {
-        "header": _("Welcome to Gramps Web"),
-        "intro": _("%s has created an account for you on Gramps Web.") % inviter,
+        "header": _("Welcome to %s") % app_name,
+        "intro": _("%(inviter)s has created an account for you on %(app_name)s.")
+        % {"inviter": inviter, "app_name": app_name},
         "username_line": _("Your user name: %s") % user_name,
         # the number of days needs a plural form in many languages
         "desc_expiry": translation.ngettext(
@@ -306,12 +324,21 @@ def _welcome_texts(
 
 
 def email_body_welcome(
-    user_name: str, inviter: str, url: str, days: int, locale: str | None = None
+    user_name: str,
+    inviter: str,
+    url: str,
+    days: int,
+    app_name: str,
+    locale: str | None = None,
 ) -> str:
     """Plain-text body of the welcome e-mail."""
     _ = get_translation(locale).gettext
     texts = _welcome_texts(
-        user_name=user_name, inviter=inviter, days=days, locale=locale
+        user_name=user_name,
+        inviter=inviter,
+        days=days,
+        app_name=app_name,
+        locale=locale,
     )
     desc_link = _(
         "Please click on the following link, or paste this into your browser, "
@@ -331,13 +358,22 @@ def email_body_welcome(
 
 
 def email_htmlbody_welcome(
-    user_name: str, inviter: str, url: str, days: int, locale: str | None = None
+    user_name: str,
+    inviter: str,
+    url: str,
+    days: int,
+    app_name: str,
+    locale: str | None = None,
 ) -> str:
     """HTML body of the welcome e-mail."""
     _ = get_translation(locale).gettext
     # names are free text, unlike the rest of the e-mail
     texts = _welcome_texts(
-        user_name=escape(user_name), inviter=escape(inviter), days=days, locale=locale
+        user_name=escape(user_name),
+        inviter=escape(inviter),
+        days=days,
+        app_name=escape(app_name),
+        locale=locale,
     )
     container_content = """
         <div class="header">%(header)s</div>

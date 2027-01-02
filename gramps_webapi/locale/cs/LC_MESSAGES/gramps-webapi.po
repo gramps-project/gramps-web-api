@@ -82,8 +82,9 @@ msgid "Confirm your e-mail address"
 msgstr "Potvrďte svou e-mailovou adresu"
 
 #: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
-msgid "Welcome to Gramps Web"
-msgstr "Vítejte v Gramps Web"
+#, python-format
+msgid "Welcome to %s"
+msgstr "Vítejte v %s"
 
 #: gramps_webapi/api/emails.py
 msgid ""
@@ -115,8 +116,8 @@ msgstr "Potvrdit e-mail"
 
 #: gramps_webapi/api/emails.py
 #, python-format
-msgid "%s has created an account for you on Gramps Web."
-msgstr "%s pro vás vytvořil(a) účet na Gramps Web."
+msgid "%(inviter)s has created an account for you on %(app_name)s."
+msgstr "%(inviter)s pro vás vytvořil(a) účet na %(app_name)s."
 
 #: gramps_webapi/api/emails.py
 #, python-format

@@ -9,7 +9,7 @@ msgstr ""
 "Project-Id-Version: Gramps Web API\n"
 "Report-Msgid-Bugs-To: https://github.com/gramps-project/gramps-web-api/"
 "issues\n"
-"POT-Creation-Date: 2026-12-09 07:21+0000\n"
+"POT-Creation-Date: 2027-01-01 17:50-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -81,7 +81,8 @@ msgid "Confirm your e-mail address"
 msgstr ""
 
 #: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
-msgid "Welcome to Gramps Web"
+#, python-format
+msgid "Welcome to %s"
 msgstr ""
 
 #: gramps_webapi/api/emails.py
@@ -108,7 +109,7 @@ msgstr ""
 
 #: gramps_webapi/api/emails.py
 #, python-format
-msgid "%s has created an account for you on Gramps Web."
+msgid "%(inviter)s has created an account for you on %(app_name)s."
 msgstr ""
 
 #: gramps_webapi/api/emails.py
