@@ -83,8 +83,9 @@ msgid "Confirm your e-mail address"
 msgstr "Potvrdi svoju e-mail adresu"
 
 #: gramps_webapi/api/emails.py gramps_webapi/api/tasks.py
-msgid "Welcome to Gramps Web"
-msgstr "Dobro došli u Gramps web"
+#, python-format
+msgid "Welcome to %s"
+msgstr "Dobro došli u %s"
 
 #: gramps_webapi/api/emails.py
 msgid ""
@@ -113,8 +114,8 @@ msgstr "Potvrdi e-mail"
 
 #: gramps_webapi/api/emails.py
 #, python-format
-msgid "%s has created an account for you on Gramps Web."
-msgstr "%s je za tebe stvorio račun na Gramps Webu."
+msgid "%(inviter)s has created an account for you on %(app_name)s."
+msgstr "%(inviter)s je za tebe stvorio račun na %(app_name)s."
 
 #: gramps_webapi/api/emails.py
 #, python-format

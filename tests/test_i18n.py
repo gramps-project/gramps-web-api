@@ -44,7 +44,7 @@ GERMAN = {
     "Reset password": "Passwort zurücksetzen",
     "Something went wrong. Please try again.": "Etwas ist schiefgelaufen.",
     "E-mail address confirmation": "Bestätigung der E-Mail-Adresse",
-    "Welcome to Gramps Web": "Willkommen bei Gramps Web",
+    "Welcome to %s": "Willkommen bei %s",
     "Set your password": "Lege dein Passwort fest",
     "This link has expired": "Dieser Link ist abgelaufen",
 }

@@ -187,6 +187,16 @@ class TestUserWelcome(unittest.TestCase):
         self.assertNotIn(b"Set your password", rv.data)
         self.assertIn(b"Log in</a>", rv.data)
 
+    def test_app_name(self):
+        self.app.config["APP_NAME"] = "Smith & Sons"
+        self._welcome(("owner", "o"), "newbie")
+        sent = self.send_email.call_args.kwargs
+        self.assertEqual(sent["subject"], "Welcome to Smith & Sons")
+        self.assertIn("created an account for you on Smith & Sons.", sent["body"])
+        self.assertIn("on Smith &amp; Sons.", sent["body_html"])
+        for text in sent.values():
+            self.assertNotIn("Gramps Web", text)
+
     def test_locale(self):
         with german_catalog_only():
             self.assertEqual(

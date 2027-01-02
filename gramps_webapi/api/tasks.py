@@ -267,15 +267,17 @@ def send_email_welcome(
     """Send a welcome e-mail to a user created by somebody else."""
     _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
+    app_name = get_config("APP_NAME")
     body, body_html = email_welcome(
         base_url=base_url,
         user_name=user_name,
         inviter=inviter,
         token=token,
         days=days,
+        app_name=app_name,
         locale=locale,
     )
-    subject = _("Welcome to Gramps Web")
+    subject = _("Welcome to %s") % app_name
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
 
 
@@ -287,7 +289,11 @@ def send_email_confirm_email(
     _ = get_translation(locale).gettext
     base_url = get_config("BASE_URL").rstrip("/")
     body, body_html = email_confirm_email(
-        base_url=base_url, user_name=user_name, token=token, locale=locale
+        base_url=base_url,
+        user_name=user_name,
+        token=token,
+        app_name=get_config("APP_NAME"),
+        locale=locale,
     )
     subject = _("Confirm your e-mail address")
     send_email(subject=subject, body=body, to=[email], body_html=body_html)
